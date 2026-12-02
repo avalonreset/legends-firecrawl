@@ -50,11 +50,11 @@ Every route in `python/legends_firecrawl/routes.json` maps to a deterministic `l
 
 | Surface | `lfc` Subcommands | What It Does |
 | :--- | :--- | :--- |
-| **Web Extraction & Discovery** | `scrape`, `map`, `search`, `resolve`, `scrape-serp` | Clean Markdown/JSON extraction (`/v2/scrape`), fast URL discovery (`/v2/map`), web search (`/v2/search`), breadcrumb-to-URL resolution (`resolve`), and fail-closed SERP batch scraping (`scrape-serp`). |
-| **Bounded Site Crawling** | `crawl-preview`, `crawl`, `crawl-status` | Zero-cost scope preview (`crawl-preview`) followed by depth- and page-bounded crawling (`/v2/crawl` with `--limit`, `--max-depth`, and mandatory `--confirm`). |
+| **Web Extraction & Discovery** | `scrape`, `batch-scrape`, `map`, `search`, `resolve`, `scrape-serp` | Clean Markdown/JSON extraction (`/v2/scrape`), spend-capped multi-URL batch scraping (`/v2/batch/scrape`), fast URL discovery (`/v2/map`), web search (`/v2/search`), breadcrumb-to-URL resolution (`resolve`), and fail-closed SERP batch scraping (`scrape-serp`). |
+| **Bounded Site Crawling** | `crawl-preview`, `crawl`, `crawl-status`, `crawl-cancel`, `crawl-errors`, `crawl-active` | Offline scope preview or prompt parameter preview (`crawl-preview` / `/v2/crawl/params-preview`), depth- and page-bounded crawling (`/v2/crawl` with `--limit`, `--max-depth`, and mandatory `--confirm`), active crawl inspection, error diagnostics, and runaway crawl cancellation (`DELETE /v2/crawl/{id}`). |
 | **Local Document Parsing** | `parse` | Multipart local document upload (`/v2/parse`) converting local `PDF`, `DOCX`, `DOC`, `XLSX`, `XLS`, `ODT`, `RTF`, and `HTML` files into clean Markdown and structured links with symlink refusal. |
-| **43M Research Papers & Dev Index** | `research`, `developer` | Search ~43M academic papers across arXiv, PubMed, bioRxiv, and medRxiv (`/v2/search/research/papers` plus `inspect`, `related`, `read`, `github` modes) and query Firecrawl's curated developer documentation index (`/v2/search/developer`). |
-| **Credit-Capped AI Agent & Monitors** | `agent`, `agent-status`, `interact`, `monitor`, `search-feedback` | Autonomous extraction agent (`/v2/agent`) gated by a mandatory `--max-credits` ceiling, interactive page sessions (`/v2/scrape/{id}/interact`), scheduled page-change monitors (`/v2/monitor`), and search rating feedback (`/v2/search/{id}/feedback`). |
+| **Research, Dev & Government Index** | `research`, `developer`, `gov` | Search ~43M academic papers across arXiv, PubMed, bioRxiv, and medRxiv (`/v2/search/research/papers` plus `inspect`, `related`, `read` modes), query Firecrawl's curated developer documentation index (`/v2/search/developer`), and search the Government Index (`/v2/search/gov`). |
+| **AI Agent, Monitors & Telemetry** | `agent`, `agent-status`, `interact`, `monitor`, `search-feedback`, `team-usage` | Autonomous extraction agent (`/v2/agent`, `spark-2` default) gated by a mandatory `--max-credits` ceiling, interactive page sessions (`/v2/scrape/{id}/interact`), scheduled page-change monitors (`/v2/monitor`), search rating feedback (`/v2/search/{id}/feedback`), and free team credit/queue telemetry (`team-usage`). |
 
 ### 3. Alexandria 114-provider catalog (`lax`) and SHA-256 evidence bank (`lfc evidence`)
 
@@ -152,7 +152,7 @@ Part of [cto-legends](https://github.com/avalonreset/cto-legends). The central r
 Run `cto-legends handoff legends-firecrawl` and read the returned installed recipe and task-readiness checks. If the module is missing, preview setup with `cto-legends install legends-firecrawl`, perform the authorized setup, then repeat the handoff. Use `cto-legends check-updates` to compare your installed version with the catalog and published release. See [docs/AGENT-RECIPE.md](docs/AGENT-RECIPE.md) for the standalone recipe.
 
 ```sh
-npm install -g firecrawl-cli@1.23.3
+npm install -g firecrawl-cli
 python -m pip install -e .
 lfc doctor --offline
 ```

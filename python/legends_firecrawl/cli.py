@@ -16,7 +16,11 @@ from . import __version__
 from .client import (
     ApiError,
     CredentialError,
+    DEFAULT_AGENT_MODEL,
+    DEFAULT_BATCH_SCRAPE_MAX_URLS,
     FirecrawlClient,
+    GOV_COURT_TYPES,
+    JOB_ID_PATTERN,
     SCRAPE_ALLOWED_FORMATS,
     SafetyError,
     _clean_api_key,
@@ -31,7 +35,10 @@ from .client import (
 
 
 KIT_ROOT = Path(__file__).resolve().parents[2]
-EXPECTED_VENDOR_CLI = "1.23.3"
+MIN_VENDOR_CLI = "1.23.3"
+RECOMMENDED_VENDOR_CLI = "1.30.0"
+EXPECTED_VENDOR_CLI = RECOMMENDED_VENDOR_CLI
+_SEMVER_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 BLOCKED_VENDOR_COMMANDS = frozenset({
     "init", "setup", "launch", "launcher", "login", "logout", "auth", "config", "mcp",
 })
@@ -85,6 +92,21 @@ def emit(payload: Any) -> None:
     print(json.dumps(payload, indent=2, ensure_ascii=False))
 
 
+def _parse_semver(raw: str | None) -> tuple[int, int, int] | None:
+    if not isinstance(raw, str):
+        return None
+    m = _SEMVER_RE.search(raw.strip())
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def _vendor_cli_meets_floor(observed: str | None, *, minimum: str = MIN_VENDOR_CLI) -> bool:
+    obs_ver = _parse_semver(observed)
+    min_ver = _parse_semver(minimum)
+    return obs_ver is not None and min_ver is not None and obs_ver >= min_ver
+
+
 def _vendor_cli_version() -> tuple[str | None, str | None]:
     executable = shutil.which("firecrawl")
     if not executable:
@@ -118,13 +140,35 @@ def _runtime_layout_check() -> dict[str, Any]:
 def doctor(*, offline: bool = False, allow_custom_api_url: bool = False) -> tuple[dict[str, Any], int]:
     executable, vendor_version = _vendor_cli_version()
     auth = credential_status()
+    obs_semver = _parse_semver(vendor_version)
+    min_semver = _parse_semver(MIN_VENDOR_CLI)
+    rec_semver = _parse_semver(RECOMMENDED_VENDOR_CLI)
+    meets_floor = bool(executable and obs_semver is not None and min_semver is not None and obs_semver >= min_semver)
+    below_recommended = bool(meets_floor and rec_semver is not None and obs_semver is not None and obs_semver < rec_semver)
+    vendor_detail: dict[str, Any] = {
+        "path": executable,
+        "min_version": MIN_VENDOR_CLI,
+        "recommended_version": RECOMMENDED_VENDOR_CLI,
+        "observed": vendor_version,
+        "meets_floor": meets_floor,
+    }
+    if below_recommended:
+        vendor_detail["below_recommended"] = True
+        vendor_detail["note"] = (
+            f"Observed firecrawl-cli {vendor_version} meets minimum floor >={MIN_VENDOR_CLI}; "
+            f"{RECOMMENDED_VENDOR_CLI}+ is recommended."
+        )
+    elif executable and vendor_version and not meets_floor:
+        vendor_detail["note"] = (
+            f"Observed firecrawl-cli {vendor_version} is below minimum floor >={MIN_VENDOR_CLI}; upgrade required."
+        )
     checks = [
         _runtime_layout_check(),
         {"name": "python", "status": "pass", "detail": sys.version.split()[0]},
         {
             "name": "official-firecrawl-cli",
-            "status": "pass" if executable and vendor_version == EXPECTED_VENDOR_CLI else "fail",
-            "detail": {"path": executable, "expected": EXPECTED_VENDOR_CLI, "observed": vendor_version},
+            "status": "pass" if meets_floor else "fail",
+            "detail": vendor_detail,
         },
         {"name": "api-key", "status": "pass" if auth["present"] else "fail", "detail": auth},
         {"name": "mcp-runtime", "status": "pass", "detail": "not installed, not required, not checked"},
@@ -150,7 +194,7 @@ def doctor(*, offline: bool = False, allow_custom_api_url: bool = False) -> tupl
             []
             if not failed
             else [
-                "Install the pinned official spine (firecrawl-cli@1.23.3) via npm if its check failed.",
+                f"Install or upgrade the official spine (firecrawl-cli>={MIN_VENDOR_CLI}, recommended {RECOMMENDED_VENDOR_CLI}) via npm if its check failed.",
                 "Set FIRECRAWL_API_KEY in your environment if auth failed.",
                 "Re-run doctor. Do not install or fall back to Firecrawl MCP.",
             ]
@@ -293,6 +337,22 @@ def build_parser() -> argparse.ArgumentParser:
     estimate_parser.add_argument("--formats")
     sub.add_parser("cost")
     sub.add_parser("credits")
+    team_usage_cmd = sub.add_parser(
+        "team-usage",
+        help="Read free team telemetry (historical credit usage and scrape queue status)",
+    )
+    team_usage_cmd.add_argument(
+        "--view",
+        choices=["all", "historical", "queue-status"],
+        default="all",
+        help="Telemetry view to fetch (default all)",
+    )
+    team_usage_cmd.add_argument(
+        "--by-api-key",
+        action="store_true",
+        help="Break down historical credit usage by API key",
+    )
+    team_usage_cmd.add_argument("--dry-run", action="store_true")
     evidence_parser = sub.add_parser("evidence", add_help=False, help="Portable offline evidence bank operations")
     evidence_parser.add_argument("args", nargs=argparse.REMAINDER)
     alexandria_parser = sub.add_parser("alexandria", add_help=False, help="Offline Alexandria catalog and bounded query routing")
@@ -344,18 +404,74 @@ def build_parser() -> argparse.ArgumentParser:
     resolve.add_argument("--require-candidate", action="store_true", help="refuse to substitute site homepage when no inner candidate matches")
     resolve.add_argument("--country", default="US")
 
-    for name in ("crawl-preview", "crawl"):
-        crawl = sub.add_parser(name)
-        crawl.add_argument("url")
-        crawl.add_argument("--limit", type=int, default=25)
-        crawl.add_argument("--max-depth", type=int, default=2)
-        crawl.add_argument("--include-paths")
-        crawl.add_argument("--exclude-paths")
-        if name == "crawl":
-            crawl.add_argument("--confirm", action="store_true")
+    crawl_preview_cmd = sub.add_parser(
+        "crawl-preview",
+        help="Preview crawl bounds offline or generate crawl parameters via POST /v2/crawl/params-preview (--prompt)",
+    )
+    crawl_preview_cmd.add_argument("url")
+    crawl_preview_cmd.add_argument("--limit", type=int, default=25)
+    crawl_preview_cmd.add_argument("--max-depth", type=int, default=2)
+    crawl_preview_cmd.add_argument("--include-paths")
+    crawl_preview_cmd.add_argument("--exclude-paths")
+    crawl_preview_cmd.add_argument("--prompt", help="Natural-language prompt for POST /v2/crawl/params-preview")
+    crawl_preview_cmd.add_argument("--confirm", action="store_true")
+    crawl_preview_cmd.add_argument("--dry-run", action="store_true")
+
+    crawl = sub.add_parser("crawl")
+    crawl.add_argument("url")
+    crawl.add_argument("--limit", type=int, default=25)
+    crawl.add_argument("--max-depth", type=int, default=2)
+    crawl.add_argument("--include-paths")
+    crawl.add_argument("--exclude-paths")
+    crawl.add_argument("--confirm", action="store_true")
 
     status = sub.add_parser("crawl-status")
     status.add_argument("job_id")
+
+    crawl_cancel_cmd = sub.add_parser("crawl-cancel", help="Cancel a running crawl job via DELETE /v2/crawl/{id}")
+    crawl_cancel_cmd.add_argument("job_id")
+    crawl_cancel_cmd.add_argument("--confirm", action="store_true")
+    crawl_cancel_cmd.add_argument("--dry-run", action="store_true")
+
+    crawl_errors_cmd = sub.add_parser("crawl-errors", help="Inspect crawl job errors via GET /v2/crawl/{id}/errors")
+    crawl_errors_cmd.add_argument("job_id")
+    crawl_errors_cmd.add_argument("--dry-run", action="store_true")
+
+    crawl_active_cmd = sub.add_parser("crawl-active", help="List active crawls for the team via GET /v2/crawl/active")
+    crawl_active_cmd.add_argument("--dry-run", action="store_true")
+
+    batch_cmd = sub.add_parser("batch-scrape", help="Manage multi-URL batch scrapes via /v2/batch/scrape")
+    batch_sub = batch_cmd.add_subparsers(dest="batch_action", required=True)
+    batch_start = batch_sub.add_parser("start", help="Start a bounded batch scrape via POST /v2/batch/scrape")
+    batch_start.add_argument("--urls", help="Comma-separated public URLs to scrape")
+    batch_start.add_argument("--urls-file", help="Path to newline-delimited URLs file (symlinks refused)")
+    batch_start.add_argument("--formats", default="markdown")
+    batch_start.add_argument("--max-urls", type=int, default=DEFAULT_BATCH_SCRAPE_MAX_URLS, help="Spend-cap URL ceiling (1-100, default 25)")
+    batch_start.add_argument("--max-concurrency", type=int, help="Optional concurrency cap (1-20)")
+    batch_start.add_argument("--ignore-invalid-urls", action="store_true")
+    batch_start.add_argument("--full-page", action="store_true", help="include navigation and footer content")
+    batch_start.add_argument("--max-age-ms", type=int, default=86_400_000)
+    batch_start.add_argument("--country", default="US")
+    batch_start.add_argument("--confirm", action="store_true")
+    batch_start.add_argument("--dry-run", action="store_true")
+
+    batch_status = batch_sub.add_parser("status", help="Check batch scrape status via GET /v2/batch/scrape/{id}")
+    batch_status.add_argument("job_id")
+    batch_status.add_argument("--dry-run", action="store_true")
+
+    batch_cancel = batch_sub.add_parser("cancel", help="Cancel a batch scrape job via DELETE /v2/batch/scrape/{id}")
+    batch_cancel.add_argument("job_id")
+    batch_cancel.add_argument("--confirm", action="store_true")
+    batch_cancel.add_argument("--dry-run", action="store_true")
+
+    batch_errors = batch_sub.add_parser("errors", help="Inspect batch scrape errors via GET /v2/batch/scrape/{id}/errors")
+    batch_errors.add_argument("job_id")
+    batch_errors.add_argument("--dry-run", action="store_true")
+
+    for bp in (batch_start, batch_status, batch_cancel, batch_errors):
+        bp.add_argument("--receipt", action="store_true", help="Print archive receipt only; full response remains saved")
+        bp.add_argument("--workspace", help="Client/project identity recorded with capture")
+        bp.add_argument("--no-save", action="store_true", help="Skip automatic full response archive")
 
     developer = sub.add_parser(
         "developer",
@@ -378,7 +494,12 @@ def build_parser() -> argparse.ArgumentParser:
     research.add_argument("--scrape", action="store_true", help="Also scrape returned public URLs")
     research.add_argument("--formats", default="markdown")
     research.add_argument("--country", default="US")
-    research.add_argument("--mode", choices=["papers", "inspect", "related", "read", "github"], default="papers")
+    research.add_argument(
+        "--mode",
+        choices=["papers", "inspect", "related", "read", "github"],
+        default="papers",
+        help="Research mode (github is a deprecated alias that redirects to GET /v2/search/developer)",
+    )
     research.add_argument("--authors", help="Comma-separated author substring filters")
     research.add_argument("--categories", help="Comma-separated arXiv taxonomy category filters")
     research.add_argument("--from", dest="date_from", help="Lower bound date (YYYY-MM-DD)")
@@ -391,6 +512,25 @@ def build_parser() -> argparse.ArgumentParser:
     research.add_argument("--question", help="Question for read mode")
     research.add_argument("--confirm", action="store_true")
     research.add_argument("--dry-run", action="store_true")
+
+    gov_cmd = sub.add_parser(
+        "gov",
+        help="Search Firecrawl Government Index (GET/POST /v2/search/gov)",
+    )
+    gov_cmd.add_argument("query")
+    gov_cmd.add_argument("--limit", type=int, default=10)
+    gov_cmd.add_argument("--jurisdiction", help="Jurisdiction filter (e.g. us, us-ca, us-dc)")
+    gov_cmd.add_argument("--court", help="CourtListener court id (e.g. scotus, ca9, nysd)")
+    gov_cmd.add_argument("--court-type", choices=sorted(GOV_COURT_TYPES), help="Court type filter")
+    gov_cmd.add_argument("--cites", action="append", help="Citation filter (repeatable or comma-separated, max 32)")
+    gov_cmd.add_argument("--domain", help="Restrict results to one domain (e.g. irs.gov)")
+    gov_cmd.add_argument("--sources", help="Comma-separated sources: gov,web")
+    gov_cmd.add_argument("--method", choices=["get", "post", "GET", "POST"], default="get", help="HTTP method (GET or POST)")
+    gov_cmd.add_argument("--scrape", action="store_true", help="Also scrape returned public URLs")
+    gov_cmd.add_argument("--formats", default="markdown")
+    gov_cmd.add_argument("--country", default="US")
+    gov_cmd.add_argument("--confirm", action="store_true")
+    gov_cmd.add_argument("--dry-run", action="store_true")
 
     parse_cmd = sub.add_parser(
         "parse",
@@ -409,7 +549,12 @@ def build_parser() -> argparse.ArgumentParser:
     agent_cmd = sub.add_parser("agent", help="Start an AI web extraction agent via POST /v2/agent")
     agent_cmd.add_argument("prompt")
     agent_cmd.add_argument("--urls", help="Comma-separated URLs to focus extraction on")
-    agent_cmd.add_argument("--model", choices=["spark-1-mini", "spark-1-pro"], default="spark-1-mini")
+    agent_cmd.add_argument(
+        "--model",
+        choices=["spark-2", "spark-1-mini", "spark-1-pro"],
+        default=DEFAULT_AGENT_MODEL,
+        help="Agent model (default spark-2; spark-1-mini and spark-1-pro are deprecated upstream and route to spark-2)",
+    )
     agent_cmd.add_argument("--max-credits", type=int, default=25, help="Hard credit cap (1-500, default 25)")
     agent_cmd.add_argument("--schema", help="Inline JSON schema object")
     agent_cmd.add_argument("--schema-file", help="Path to JSON schema file")
@@ -513,15 +658,21 @@ def build_parser() -> argparse.ArgumentParser:
                                   "(unverified, unprotected, suspect or unverified_decoy; loud warning)")
 
     for capture_parser in (
+        team_usage_cmd,
         scrape,
         scrape_serp,
         mapping,
         search,
         resolve,
+        crawl_preview_cmd,
         crawl,
         status,
+        crawl_cancel_cmd,
+        crawl_errors_cmd,
+        crawl_active_cmd,
         developer,
         research,
+        gov_cmd,
         parse_cmd,
         agent_cmd,
         agent_status,
@@ -597,7 +748,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "alexandria":
             return lax_main(args.args)
         if args.command == "version":
-            emit({"kit_version": __version__, "vendor_cli_expected": EXPECTED_VENDOR_CLI})
+            emit({
+                "kit_version": __version__,
+                "vendor_cli_min": MIN_VENDOR_CLI,
+                "vendor_cli_recommended": RECOMMENDED_VENDOR_CLI,
+                "vendor_cli_expected": EXPECTED_VENDOR_CLI,
+            })
             return 0
         if args.command == "doctor":
             result, code = doctor(offline=args.offline, allow_custom_api_url=allow_custom_url)
@@ -631,23 +787,131 @@ def main(argv: list[str] | None = None) -> int:
                     raise SafetyError("Control characters are forbidden in vendor arguments.")
             executable, _ = _vendor_cli_version()
             if not executable:
-                raise SafetyError("official firecrawl CLI is missing; install firecrawl-cli@1.23.3 via npm")
+                raise SafetyError(
+                    f"official firecrawl CLI is missing; install firecrawl-cli>={MIN_VENDOR_CLI} "
+                    f"(recommended {RECOMMENDED_VENDOR_CLI}) via npm"
+                )
             return subprocess.call(_resolve_vendor_argv(executable, list(args.args)))
 
+        if args.command == "team-usage":
+            tu_plan = FirecrawlClient.team_usage_preview(args.view, by_api_key=args.by_api_key)
+            if args.dry_run:
+                emit(tu_plan)
+                return 0
+
         if args.command == "crawl-preview":
-            emit(
-                FirecrawlClient.crawl_preview(
-                    args.url,
-                    limit=args.limit,
-                    max_depth=args.max_depth,
-                    include_paths=split_csv(args.include_paths),
-                    exclude_paths=split_csv(args.exclude_paths),
+            if args.prompt is not None:
+                cp_plan = FirecrawlClient.crawl_params_preview_plan(args.url, args.prompt)
+                if args.dry_run:
+                    emit(cp_plan)
+                    return 0
+                if not args.confirm:
+                    raise SafetyError(
+                        "crawl-preview --prompt calls POST /v2/crawl/params-preview and requires --confirm (or pass --dry-run to preview)"
+                    )
+            else:
+                emit(
+                    FirecrawlClient.crawl_preview(
+                        args.url,
+                        limit=args.limit,
+                        max_depth=args.max_depth,
+                        include_paths=split_csv(args.include_paths),
+                        exclude_paths=split_csv(args.exclude_paths),
+                    )
                 )
-            )
-            return 0
+                return 0
 
         if args.command == "crawl" and not args.confirm:
             raise SafetyError("crawl is multi-page and requires --confirm after reviewing crawl-preview")
+
+        if args.command == "crawl-cancel":
+            cc_plan = FirecrawlClient.crawl_cancel_preview(args.job_id)
+            if args.dry_run:
+                emit(cc_plan)
+                return 0
+            if not args.confirm:
+                raise SafetyError("cancelling a crawl job requires --confirm (or pass --dry-run to preview)")
+        elif args.command == "crawl-errors":
+            jid = args.job_id.strip()
+            if not JOB_ID_PATTERN.fullmatch(jid):
+                raise SafetyError("crawl job id format is invalid")
+            if args.dry_run:
+                emit({
+                    "operation": "crawl-errors",
+                    "dry_run": True,
+                    "requires_confirm": False,
+                    "method": "GET",
+                    "path": f"/v2/crawl/{jid}/errors",
+                    "job_id": jid,
+                    "estimated_credits": 0,
+                })
+                return 0
+        elif args.command == "crawl-active":
+            if args.dry_run:
+                emit({
+                    "operation": "crawl-active",
+                    "dry_run": True,
+                    "requires_confirm": False,
+                    "method": "GET",
+                    "path": "/v2/crawl/active",
+                    "estimated_credits": 0,
+                })
+                return 0
+        elif args.command == "batch-scrape":
+            if args.batch_action == "start":
+                bs_plan = FirecrawlClient.batch_scrape_preview(
+                    split_csv(args.urls),
+                    urls_file=args.urls_file,
+                    formats=split_csv(args.formats),
+                    only_main_content=not args.full_page,
+                    max_age_ms=args.max_age_ms,
+                    country=args.country,
+                    max_urls=args.max_urls,
+                    max_concurrency=args.max_concurrency,
+                    ignore_invalid_urls=args.ignore_invalid_urls,
+                )
+                if args.dry_run:
+                    emit(bs_plan)
+                    return 0
+                if not args.confirm:
+                    raise SafetyError(
+                        f"batch-scrape scrapes {bs_plan['url_count']} URLs and requires --confirm (or pass --dry-run to preview)"
+                    )
+            elif args.batch_action in {"status", "errors"}:
+                jid = args.job_id.strip()
+                if not JOB_ID_PATTERN.fullmatch(jid):
+                    raise SafetyError("batch-scrape job id format is invalid")
+                if args.dry_run:
+                    suffix = "/errors" if args.batch_action == "errors" else ""
+                    emit({
+                        "operation": "batch-scrape",
+                        "action": args.batch_action,
+                        "dry_run": True,
+                        "requires_confirm": False,
+                        "method": "GET",
+                        "path": f"/v2/batch/scrape/{jid}{suffix}",
+                        "job_id": jid,
+                        "estimated_credits": 0,
+                    })
+                    return 0
+            elif args.batch_action == "cancel":
+                jid = args.job_id.strip()
+                if not JOB_ID_PATTERN.fullmatch(jid):
+                    raise SafetyError("batch-scrape job id format is invalid")
+                if args.dry_run:
+                    emit({
+                        "operation": "batch-scrape",
+                        "action": "cancel",
+                        "dry_run": True,
+                        "requires_confirm": True,
+                        "method": "DELETE",
+                        "path": f"/v2/batch/scrape/{jid}",
+                        "job_id": jid,
+                        "estimated_credits": 0,
+                    })
+                    return 0
+                if not args.confirm:
+                    raise SafetyError("cancelling a batch-scrape job requires --confirm (or pass --dry-run to preview)")
 
         if args.command == "developer":
             dev_plan = FirecrawlClient.developer_preview(
@@ -679,11 +943,35 @@ def main(argv: list[str] | None = None) -> int:
                 question=args.question,
                 rerank=args.rerank,
             )
+            if res_plan.get("deprecation_warning"):
+                print("lfc WARNING: " + res_plan["deprecation_warning"], file=sys.stderr)
             if args.dry_run:
                 emit(res_plan)
                 return 0
             if not args.confirm:
                 raise SafetyError("research search requires --confirm (or pass --dry-run to preview)")
+        elif args.command == "gov":
+            gov_cites: list[str] = []
+            for raw_cite in args.cites or []:
+                gov_cites.extend(split_csv(raw_cite))
+            gov_plan = FirecrawlClient.gov_preview(
+                args.query,
+                limit=args.limit,
+                jurisdiction=args.jurisdiction,
+                court=args.court,
+                court_type=args.court_type,
+                cites=gov_cites or None,
+                domain=args.domain,
+                sources=split_csv(args.sources) or None,
+                method=args.method,
+                scrape=args.scrape,
+                formats=split_csv(args.formats),
+            )
+            if args.dry_run:
+                emit(gov_plan)
+                return 0
+            if not args.confirm:
+                raise SafetyError("gov search requires --confirm (or pass --dry-run to preview)")
         elif args.command == "parse":
             parse_plan = FirecrawlClient.parse_preview(
                 args.file,
@@ -710,6 +998,8 @@ def main(argv: list[str] | None = None) -> int:
                 schema_file=args.schema_file,
                 strict_constrain_to_urls=args.strict_urls,
             )
+            if agent_plan.get("deprecation_warning"):
+                print("lfc WARNING: " + agent_plan["deprecation_warning"], file=sys.stderr)
             if args.dry_run:
                 emit(agent_plan)
                 return 0
@@ -718,7 +1008,6 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "agent-status":
             if args.cancel:
                 if args.dry_run:
-                    from .client import JOB_ID_PATTERN
                     jid = args.job_id.strip()
                     if not JOB_ID_PATTERN.fullmatch(jid):
                         raise SafetyError("agent job id format is invalid")
@@ -735,7 +1024,6 @@ def main(argv: list[str] | None = None) -> int:
                 if not args.confirm:
                     raise SafetyError("cancelling an agent job requires --confirm (or pass --dry-run to preview)")
             elif args.dry_run:
-                from .client import JOB_ID_PATTERN
                 jid = args.job_id.strip()
                 if not JOB_ID_PATTERN.fullmatch(jid):
                     raise SafetyError("agent job id format is invalid")
@@ -853,6 +1141,8 @@ def main(argv: list[str] | None = None) -> int:
         client = FirecrawlClient(consumer="lfc", allow_custom_api_url=allow_custom_url)
         if args.command == "credits":
             emit(client.credit_usage())
+        elif args.command == "team-usage":
+            emit_result(client.team_usage(view=args.view, by_api_key=args.by_api_key, dry_run=args.dry_run))
         elif args.command == "scrape":
             emit_result(
                 client.scrape(
@@ -1014,6 +1304,15 @@ def main(argv: list[str] | None = None) -> int:
                     require_candidate=args.require_candidate,
                 )
             )
+        elif args.command == "crawl-preview":
+            emit_result(
+                client.crawl_params_preview(
+                    args.url,
+                    args.prompt,
+                    confirm=args.confirm,
+                    dry_run=args.dry_run,
+                )
+            )
         elif args.command == "crawl":
             kwargs = {
                 "limit": args.limit,
@@ -1024,6 +1323,35 @@ def main(argv: list[str] | None = None) -> int:
             emit_result(client.crawl(args.url, confirm=args.confirm, **kwargs))
         elif args.command == "crawl-status":
             emit_result(client.crawl_status(args.job_id))
+        elif args.command == "crawl-cancel":
+            emit_result(client.crawl_cancel(args.job_id, confirm=args.confirm, dry_run=args.dry_run))
+        elif args.command == "crawl-errors":
+            emit_result(client.crawl_errors(args.job_id, dry_run=args.dry_run))
+        elif args.command == "crawl-active":
+            emit_result(client.crawl_active(dry_run=args.dry_run))
+        elif args.command == "batch-scrape":
+            if args.batch_action == "start":
+                emit_result(
+                    client.batch_scrape(
+                        split_csv(args.urls),
+                        urls_file=args.urls_file,
+                        formats=split_csv(args.formats),
+                        only_main_content=not args.full_page,
+                        max_age_ms=args.max_age_ms,
+                        country=args.country,
+                        max_urls=args.max_urls,
+                        max_concurrency=args.max_concurrency,
+                        ignore_invalid_urls=args.ignore_invalid_urls,
+                        confirm=args.confirm,
+                        dry_run=args.dry_run,
+                    )
+                )
+            elif args.batch_action == "status":
+                emit_result(client.batch_scrape_status(args.job_id, dry_run=args.dry_run))
+            elif args.batch_action == "cancel":
+                emit_result(client.batch_scrape_cancel(args.job_id, confirm=args.confirm, dry_run=args.dry_run))
+            elif args.batch_action == "errors":
+                emit_result(client.batch_scrape_errors(args.job_id, dry_run=args.dry_run))
         elif args.command == "developer":
             emit_result(
                 client.developer_search(
@@ -1055,6 +1383,28 @@ def main(argv: list[str] | None = None) -> int:
                     relation_mode=args.relation_mode,
                     question=args.question,
                     rerank=args.rerank,
+                    confirm=args.confirm,
+                    dry_run=args.dry_run,
+                )
+            )
+        elif args.command == "gov":
+            gov_cites_live: list[str] = []
+            for raw_cite in args.cites or []:
+                gov_cites_live.extend(split_csv(raw_cite))
+            emit_result(
+                client.gov_search(
+                    args.query,
+                    limit=args.limit,
+                    jurisdiction=args.jurisdiction,
+                    court=args.court,
+                    court_type=args.court_type,
+                    cites=gov_cites_live or None,
+                    domain=args.domain,
+                    sources=split_csv(args.sources) or None,
+                    method=args.method,
+                    scrape=args.scrape,
+                    formats=split_csv(args.formats),
+                    country=args.country,
                     confirm=args.confirm,
                     dry_run=args.dry_run,
                 )
@@ -1139,8 +1489,10 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(resolved_partial, dict) and resolved_partial.get("resolved_url"):
             failure["resolved_result"] = resolved_partial
         if exc.response is not None and args.command in {
-            "scrape", "scrape-serp", "map", "search", "resolve", "crawl", "crawl-status",
-            "developer", "research", "parse", "agent", "agent-status", "interact", "monitor", "search-feedback",
+            "team-usage", "scrape", "scrape-serp", "map", "search", "resolve",
+            "crawl-preview", "crawl", "crawl-status", "crawl-cancel", "crawl-errors", "crawl-active",
+            "batch-scrape", "developer", "research", "gov", "parse", "agent", "agent-status",
+            "interact", "monitor", "search-feedback",
         }:
             emit_result(failure)
         else: emit(failure)

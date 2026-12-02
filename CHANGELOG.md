@@ -1,6 +1,11 @@
-# Unreleased
+# 0.4.0 - 2026-12-02
 
 - **SERP Truth Gate Guard Hardening (`python/legends_firecrawl/serp_guard.py`)**: `guard_serp()` and `serp_verdict()` now fail closed unless `serp_integrity.verified=true` with `verified_basis` in {'independent_consensus', 'independent_consensus_repaired'} (`VERIFIED_BASES`), `integrity='protected'`, and a positive integer `organic_count`; missing, `None`, legacy provider-only (`provider_from_web`, `double_pull_stable`, `provider_clean_no_decoy_signals`), or otherwise untrusted bases are rejected with explicit reasons unless `--allow-unverified-serp` / `LEGENDS_FIRECRAWL_ALLOW_UNVERIFIED_SERP=1` is explicitly supplied.
+- **Removed `/v2/search/research/github` Alias (`client.py`, `cli.py`, `routes.json`)**: Removed live calls to the retired `/v2/search/research/github` endpoint; `research --mode github` now transparently redirects to `GET /v2/search/developer` with a clear deprecation warning (never hitting a dead 404 endpoint).
+- **Agent Model Default `spark-2` (`client.py`, `cli.py`, `routes.json`)**: Switched the default `/v2/agent` model to `spark-2`. Legacy `spark-1-mini` and `spark-1-pro` remain accepted for backwards compatibility with a deprecation warning noting upstream routes them to `spark-2` (removing misleading lower-cost assumptions for `spark-1-mini`).
+- **Vendor CLI Version Floor (`cli.py`, `routes.json`)**: Replaced the brittle exact-match `vendor_version == EXPECTED_VENDOR_CLI` doctor check with a minimum semver floor (`MIN_VENDOR_CLI = "1.23.3"`, `RECOMMENDED_VENDOR_CLI = "1.30.0"`) so `firecrawl-cli >= 1.27.0` self-updates pass cleanly while versions below `1.23.3` fail cleanly.
+- **OpenAPI v2 Route Expansion (`client.py`, `cli.py`, `routes.json`)**: Added preflight/dry-run/confirm routes and subcommands for crawl safety and preview (`crawl-cancel` `DELETE /v2/crawl/{id}`, `crawl-errors` `GET /v2/crawl/{id}/errors`, `crawl-active` `GET /v2/crawl/active`, `crawl-preview --prompt` `POST /v2/crawl/params-preview`), spend-capped batch scraping (`batch-scrape start|status|cancel|errors` over `/v2/batch/scrape`), Government Index search (`gov` `GET/POST /v2/search/gov`), and free team telemetry (`team-usage` `GET /v2/team/credit-usage/historical` and `GET /v2/team/queue-status`).
+- **Router Skill Pin & Upstream Catalog Refresh**: Synced `.legends-router-pin` (`ff90a8bd2348`) and vendored `skills/cto-legends/SKILL.md`, and refreshed `data/mcp_tools.json` to accurately reflect the `firecrawl-mcp@3.42.0` tool catalog.
 
 # 0.3.9 - 2026-11-22
 

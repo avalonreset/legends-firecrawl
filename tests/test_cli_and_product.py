@@ -28,10 +28,16 @@ def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
 def test_version_and_routes_work_without_auth():
     version = run_cli("version")
     assert version.returncode == 0
-    assert json.loads(version.stdout)["kit_version"] == (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    v_payload = json.loads(version.stdout)
+    assert v_payload["kit_version"] == (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    assert v_payload["vendor_cli_min"] == "1.23.3"
+    assert v_payload["vendor_cli_recommended"] == "1.30.0"
     routes = run_cli("routes")
     assert routes.returncode == 0
-    assert json.loads(routes.stdout)["vendor_cli"] == "firecrawl-cli@1.23.3"
+    r_payload = json.loads(routes.stdout)
+    assert r_payload["vendor_cli"] == "firecrawl-cli>=1.23.3"
+    assert r_payload["vendor_cli_min"] == "1.23.3"
+    assert r_payload["vendor_cli_recommended"] == "1.30.0"
 
 
 def test_crawl_preview_works_without_auth():
@@ -187,4 +193,34 @@ def test_help_lists_evidence_and_alexandria():
     assert "evidence" in result.stdout
     assert "alexandria" in result.stdout
 
+def test_doctor_vendor_cli_minimum_version_floor(monkeypatch):
+    from legends_firecrawl import cli
 
+    monkeypatch.setattr(cli, "credential_status", lambda: {"present": True, "source": "test", "length": 10})
+
+    # Minimum floor (1.23.3) passes with below_recommended note.
+    monkeypatch.setattr(cli, "_vendor_cli_version", lambda: ("firecrawl", "1.23.3"))
+    report_min, code_min = cli.doctor(offline=True)
+    assert code_min == 0 and report_min["ready"] is True
+    vc_min = next(x for x in report_min["checks"] if x["name"] == "official-firecrawl-cli")
+    assert vc_min["status"] == "pass"
+    assert vc_min["detail"]["meets_floor"] is True
+    assert vc_min["detail"]["below_recommended"] is True
+
+    # Self-updated CLI versions >= 1.27.0 / 1.30.0 / 2.0.0 pass cleanly without trap.
+    for ver in ("1.27.0", "1.30.0", "v1.34.2", "2.0.0"):
+        monkeypatch.setattr(cli, "_vendor_cli_version", lambda v=ver: ("firecrawl", v))
+        report, code = cli.doctor(offline=True)
+        assert code == 0 and report["ready"] is True, f"version {ver} should pass"
+        vc = next(x for x in report["checks"] if x["name"] == "official-firecrawl-cli")
+        assert vc["status"] == "pass"
+        assert vc["detail"]["meets_floor"] is True
+
+    # Versions below 1.23.3 or malformed strings fail cleanly.
+    for bad_ver in ("1.23.2", "1.20.0", "0.9.5", "not-a-version", None):
+        monkeypatch.setattr(cli, "_vendor_cli_version", lambda v=bad_ver: ("firecrawl", v))
+        report, code = cli.doctor(offline=True)
+        assert code == 1 and report["ready"] is False, f"version {bad_ver} should fail"
+        vc = next(x for x in report["checks"] if x["name"] == "official-firecrawl-cli")
+        assert vc["status"] == "fail"
+        assert vc["detail"]["meets_floor"] is False

@@ -15,6 +15,7 @@ import os
 import re
 import socket
 import sys
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,7 +48,9 @@ PARSE_CONTENT_TYPES = {
     ".xls": "application/vnd.ms-excel",
 }
 PARSE_SUPPORTED_EXTENSIONS = frozenset(PARSE_CONTENT_TYPES)
-AGENT_MODELS = frozenset({"spark-1-mini", "spark-1-pro"})
+DEFAULT_AGENT_MODEL = "spark-2"
+AGENT_MODELS = frozenset({"spark-2", "spark-1-mini", "spark-1-pro"})
+DEPRECATED_AGENT_MODELS = frozenset({"spark-1-mini", "spark-1-pro"})
 MAX_AGENT_CREDITS = 500
 INTERACT_LANGUAGES = frozenset({"node", "python", "bash"})
 MONITOR_ACTIONS = frozenset({"create", "list", "get", "update", "delete", "run", "checks", "check"})
@@ -56,8 +59,29 @@ MONITOR_SEARCH_WINDOWS = frozenset({"5m", "15m", "1h", "6h", "24h", "7d"})
 MONITOR_PAGE_STATUSES = frozenset({"same", "new", "changed", "removed", "error"})
 SEARCH_FEEDBACK_RATINGS = frozenset({"good", "bad", "partial"})
 SEARCH_FEEDBACK_OPT_OUT_ENVS = ("FIRECRAWL_NO_SEARCH_FEEDBACK", "FIRECRAWL_DISABLE_SEARCH_FEEDBACK")
-RESEARCH_MODES = frozenset({"papers", "inspect", "related", "read", "github"})
+RESEARCH_MODES = frozenset({"papers", "inspect", "related", "read"})
+RESEARCH_DEPRECATED_MODES = {"github": "developer"}
 RESEARCH_RELATION_MODES = frozenset({"similar", "citers", "references"})
+MAX_BATCH_SCRAPE_URLS = 100
+DEFAULT_BATCH_SCRAPE_MAX_URLS = 25
+MAX_BATCH_SCRAPE_CONCURRENCY = 20
+MAX_CRAWL_PARAMS_PROMPT_LEN = 10_000
+GOV_COURT_TYPES = frozenset({
+    "federal-supreme",
+    "federal-appellate",
+    "federal-district",
+    "federal-bankruptcy",
+    "federal-special",
+    "military",
+    "state-supreme",
+    "state-appellate",
+    "state-trial",
+    "state-special",
+    "state-attorney-general",
+})
+GOV_SOURCES = frozenset({"web", "gov"})
+GOV_MAX_CITES = 32
+TEAM_USAGE_VIEWS = frozenset({"all", "historical", "queue-status"})
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -360,7 +384,10 @@ def _normalize_ledger_route(route: str) -> str:
     route_clean = re.sub(r"^/v2/monitor/[^/]+/checks$", "/v2/monitor/{id}/checks", route_clean)
     route_clean = re.sub(r"^/v2/monitor/[^/]+/run$", "/v2/monitor/{id}/run", route_clean)
     route_clean = re.sub(r"^/v2/monitor/[^/]+$", "/v2/monitor/{id}", route_clean)
-    route_clean = re.sub(r"^/v2/crawl/[^/]+$", "/v2/crawl/{id}", route_clean)
+    route_clean = re.sub(r"^/v2/crawl/[^/]+/errors$", "/v2/crawl/{id}/errors", route_clean)
+    route_clean = re.sub(r"^/v2/crawl/(?!active$|params-preview$)[^/]+$", "/v2/crawl/{id}", route_clean)
+    route_clean = re.sub(r"^/v2/batch/scrape/[^/]+/errors$", "/v2/batch/scrape/{id}/errors", route_clean)
+    route_clean = re.sub(r"^/v2/batch/scrape/[^/]+$", "/v2/batch/scrape/{id}", route_clean)
     route_clean = re.sub(r"^/v2/agent/[^/]+$", "/v2/agent/{id}", route_clean)
     route_clean = re.sub(r"^/v2/search/[^/]+/feedback$", "/v2/search/{id}/feedback", route_clean)
     route_clean = re.sub(
@@ -416,8 +443,10 @@ def estimate(operation: str, *, limit: int | None = None, formats: list[str] | N
     page_ceiling = 0
     if route["name"] in {"scrape", "parse"}:
         page_ceiling = 1
-    elif route["name"] in {"map", "search", "developer", "research", "resolve", "crawl"}:
+    elif route["name"] in {"map", "search", "developer", "research", "gov", "resolve", "crawl"}:
         page_ceiling = int(default_scope.get("limit") or 0)
+    elif route["name"] == "batch-scrape":
+        page_ceiling = int(default_scope.get("limit") or default_scope.get("max_urls") or 0)
     estimated_credits: int | None
     if not route["charged"]:
         estimated_credits = 0
@@ -611,6 +640,70 @@ class FirecrawlClient:
 
     def credit_usage(self) -> dict[str, Any]:
         return self.request("/v2/team/credit-usage")
+
+    @staticmethod
+    def team_usage_preview(view: str = "all", *, by_api_key: bool = False) -> dict[str, Any]:
+        norm_view = (view or "all").strip().lower()
+        if norm_view not in TEAM_USAGE_VIEWS:
+            raise SafetyError(f"team-usage view must be one of: {', '.join(sorted(TEAM_USAGE_VIEWS))}")
+        hist_path = (
+            "/v2/team/credit-usage/historical?byApiKey=true"
+            if by_api_key
+            else "/v2/team/credit-usage/historical"
+        )
+        queue_path = "/v2/team/queue-status"
+        if norm_view == "historical":
+            endpoints = [hist_path]
+        elif norm_view == "queue-status":
+            endpoints = [queue_path]
+        else:
+            endpoints = [hist_path, queue_path]
+        return {
+            "operation": "team-usage",
+            "view": norm_view,
+            "dry_run": True,
+            "requires_confirm": False,
+            "charged": False,
+            "method": "GET",
+            "path": endpoints[0],
+            "endpoints": endpoints,
+            "by_api_key": bool(by_api_key),
+            "estimated_credits": 0,
+            "note": "No HTTP request was made. Team usage and queue telemetry endpoints are free and read-only.",
+        }
+
+    def team_credit_usage_historical(self, *, by_api_key: bool = False) -> dict[str, Any]:
+        path = (
+            "/v2/team/credit-usage/historical?byApiKey=true"
+            if by_api_key
+            else "/v2/team/credit-usage/historical"
+        )
+        return self.request(path, method="GET")
+
+    def team_queue_status(self) -> dict[str, Any]:
+        return self.request("/v2/team/queue-status", method="GET")
+
+    def team_usage(
+        self,
+        *,
+        view: str = "all",
+        by_api_key: bool = False,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        plan = self.team_usage_preview(view, by_api_key=by_api_key)
+        if dry_run:
+            return plan
+        if plan["view"] == "historical":
+            return self.team_credit_usage_historical(by_api_key=by_api_key)
+        if plan["view"] == "queue-status":
+            return self.team_queue_status()
+        historical = self.team_credit_usage_historical(by_api_key=by_api_key)
+        queue = self.team_queue_status()
+        return {
+            "success": True,
+            "credit_usage_historical": historical,
+            "queue_status": queue,
+        }
 
     def scrape(
         self,
@@ -1075,6 +1168,290 @@ class FirecrawlClient:
         return self.request(f"/v2/crawl/{value}")
 
     @staticmethod
+    def crawl_params_preview_plan(url: str, prompt: str) -> dict[str, Any]:
+        target = validate_public_url(url)
+        needle = (prompt or "").strip()
+        if not needle:
+            raise SafetyError("crawl params-preview prompt is required")
+        if len(needle) > MAX_CRAWL_PARAMS_PROMPT_LEN:
+            raise SafetyError(f"crawl params-preview prompt exceeds {MAX_CRAWL_PARAMS_PROMPT_LEN} characters")
+        return {
+            "operation": "crawl-preview",
+            "mode": "params-preview",
+            "dry_run": True,
+            "requires_confirm": True,
+            "method": "POST",
+            "path": "/v2/crawl/params-preview",
+            "url": target,
+            "prompt": needle,
+            "payload": {"url": target, "prompt": needle},
+            "estimated_credits": 0,
+            "note": (
+                "No HTTP request was made. Re-run crawl-preview --prompt with --confirm "
+                "to generate crawl parameters via POST /v2/crawl/params-preview."
+            ),
+        }
+
+    def crawl_params_preview(
+        self,
+        url: str,
+        prompt: str,
+        *,
+        confirm: bool = False,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        plan = self.crawl_params_preview_plan(url, prompt)
+        if dry_run:
+            return plan
+        if not confirm:
+            raise SafetyError(
+                "crawl-preview --prompt calls POST /v2/crawl/params-preview and requires --confirm (or pass --dry-run to preview)"
+            )
+        return self.request("/v2/crawl/params-preview", method="POST", payload=plan["payload"], log_usage=False)
+
+    @staticmethod
+    def crawl_cancel_preview(job_id: str) -> dict[str, Any]:
+        value = (job_id or "").strip()
+        if not JOB_ID_PATTERN.fullmatch(value):
+            raise SafetyError("crawl job id format is invalid")
+        return {
+            "operation": "crawl-cancel",
+            "dry_run": True,
+            "requires_confirm": True,
+            "method": "DELETE",
+            "path": f"/v2/crawl/{value}",
+            "job_id": value,
+            "estimated_credits": 0,
+            "note": "No HTTP request was made. Re-run crawl-cancel with --confirm to cancel the active crawl job.",
+        }
+
+    def crawl_cancel(self, job_id: str, *, confirm: bool = False, dry_run: bool = False) -> dict[str, Any]:
+        plan = self.crawl_cancel_preview(job_id)
+        if dry_run:
+            return plan
+        if not confirm:
+            raise SafetyError("cancelling a crawl job requires --confirm (or pass --dry-run to preview)")
+        return self.request(plan["path"], method="DELETE")
+
+    def crawl_errors(self, job_id: str, *, dry_run: bool = False) -> dict[str, Any]:
+        value = (job_id or "").strip()
+        if not JOB_ID_PATTERN.fullmatch(value):
+            raise SafetyError("crawl job id format is invalid")
+        if dry_run:
+            return {
+                "operation": "crawl-errors",
+                "dry_run": True,
+                "requires_confirm": False,
+                "method": "GET",
+                "path": f"/v2/crawl/{value}/errors",
+                "job_id": value,
+                "estimated_credits": 0,
+            }
+        return self.request(f"/v2/crawl/{value}/errors")
+
+    def crawl_active(self, *, dry_run: bool = False) -> dict[str, Any]:
+        if dry_run:
+            return {
+                "operation": "crawl-active",
+                "dry_run": True,
+                "requires_confirm": False,
+                "method": "GET",
+                "path": "/v2/crawl/active",
+                "estimated_credits": 0,
+            }
+        return self.request("/v2/crawl/active")
+
+    @staticmethod
+    def _load_urls_file(urls_file: str | Path) -> list[str]:
+        target = _safe_local_path(urls_file)
+        if not target.exists() or not target.is_file():
+            raise SafetyError(f"Batch URLs file does not exist or is not a regular file: {target.name}")
+        if target.stat().st_size > 2 * 1024 * 1024:
+            raise SafetyError("Batch URLs file exceeds maximum size limit (2 MB)")
+        lines: list[str] = []
+        for raw_line in target.read_text(encoding="utf-8").splitlines():
+            cleaned = raw_line.strip()
+            if cleaned and not cleaned.startswith("#"):
+                lines.append(cleaned)
+        return lines
+
+    @classmethod
+    def batch_scrape_preview(
+        cls,
+        urls: list[str] | None = None,
+        *,
+        urls_file: str | Path | None = None,
+        formats: list[str] | None = None,
+        only_main_content: bool = True,
+        max_age_ms: int = 86_400_000,
+        country: str = "US",
+        max_urls: int = DEFAULT_BATCH_SCRAPE_MAX_URLS,
+        max_concurrency: int | None = None,
+        ignore_invalid_urls: bool = False,
+    ) -> dict[str, Any]:
+        if type(max_urls) is not int or not 1 <= max_urls <= MAX_BATCH_SCRAPE_URLS:
+            raise SafetyError(f"batch-scrape max_urls must be an integer between 1 and {MAX_BATCH_SCRAPE_URLS}")
+        raw_urls: list[str] = []
+        for u in urls or []:
+            if isinstance(u, str) and u.strip():
+                raw_urls.append(u.strip())
+        if urls_file is not None:
+            raw_urls.extend(cls._load_urls_file(urls_file))
+        deduped_raw: list[str] = []
+        for u in raw_urls:
+            if u not in deduped_raw:
+                deduped_raw.append(u)
+        if not deduped_raw:
+            raise SafetyError("batch-scrape requires at least one public URL via --urls or --urls-file")
+        if len(deduped_raw) > max_urls:
+            raise SafetyError(
+                f"batch-scrape URL count ({len(deduped_raw)}) exceeds spend cap --max-urls ({max_urls}); "
+                f"raise --max-urls (up to {MAX_BATCH_SCRAPE_URLS}) or split the batch"
+            )
+        validated_urls = [validate_public_url(u) for u in deduped_raw]
+        selected = formats or ["markdown"]
+        unknown = [item for item in selected if item not in SCRAPE_ALLOWED_FORMATS]
+        if unknown:
+            raise SafetyError(f"Unsupported default-safe scrape formats: {', '.join(unknown)}")
+        if type(max_age_ms) is not int or not 0 <= max_age_ms <= 604_800_000:
+            raise SafetyError("max_age_ms must be between 0 and seven days")
+        if max_concurrency is not None and (
+            type(max_concurrency) is not int or not 1 <= max_concurrency <= MAX_BATCH_SCRAPE_CONCURRENCY
+        ):
+            raise SafetyError(
+                f"batch-scrape max_concurrency must be an integer between 1 and {MAX_BATCH_SCRAPE_CONCURRENCY}"
+            )
+        payload: dict[str, Any] = {
+            "urls": validated_urls,
+            "formats": selected,
+            "onlyMainContent": only_main_content,
+            "onlyCleanContent": True,
+            "maxAge": max_age_ms,
+            "location": {"country": country.upper(), "languages": ["en-US"]},
+            "removeBase64Images": True,
+            "blockAds": True,
+            "storeInCache": False,
+            "ignoreInvalidURLs": bool(ignore_invalid_urls),
+        }
+        if max_concurrency is not None:
+            payload["maxConcurrency"] = max_concurrency
+        return {
+            "operation": "batch-scrape",
+            "action": "start",
+            "dry_run": True,
+            "requires_confirm": True,
+            "method": "POST",
+            "path": "/v2/batch/scrape",
+            "url_count": len(validated_urls),
+            "max_urls_cap": max_urls,
+            "urls": validated_urls,
+            "payload": payload,
+            "estimated_credits": len(validated_urls),
+            "note": (
+                "No HTTP request was made. Review URL count, formats, and --max-urls spend cap, "
+                "then re-run batch-scrape start with --confirm."
+            ),
+        }
+
+    def batch_scrape(
+        self,
+        urls: list[str] | None = None,
+        *,
+        urls_file: str | Path | None = None,
+        formats: list[str] | None = None,
+        only_main_content: bool = True,
+        max_age_ms: int = 86_400_000,
+        country: str = "US",
+        max_urls: int = DEFAULT_BATCH_SCRAPE_MAX_URLS,
+        max_concurrency: int | None = None,
+        ignore_invalid_urls: bool = False,
+        confirm: bool = False,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        plan = self.batch_scrape_preview(
+            urls,
+            urls_file=urls_file,
+            formats=formats,
+            only_main_content=only_main_content,
+            max_age_ms=max_age_ms,
+            country=country,
+            max_urls=max_urls,
+            max_concurrency=max_concurrency,
+            ignore_invalid_urls=ignore_invalid_urls,
+        )
+        if dry_run:
+            return plan
+        if not confirm:
+            raise SafetyError(
+                f"batch-scrape scrapes {plan['url_count']} URLs and requires --confirm (or pass --dry-run to preview)"
+            )
+        return self.request(
+            "/v2/batch/scrape",
+            method="POST",
+            payload=plan["payload"],
+            log_usage=True,
+            requested_scope={
+                "url_count": plan["url_count"],
+                "max_urls": max_urls,
+                "formats": plan["payload"]["formats"],
+            },
+        )
+
+    def batch_scrape_status(self, job_id: str, *, dry_run: bool = False) -> dict[str, Any]:
+        value = (job_id or "").strip()
+        if not JOB_ID_PATTERN.fullmatch(value):
+            raise SafetyError("batch-scrape job id format is invalid")
+        if dry_run:
+            return {
+                "operation": "batch-scrape",
+                "action": "status",
+                "dry_run": True,
+                "requires_confirm": False,
+                "method": "GET",
+                "path": f"/v2/batch/scrape/{value}",
+                "job_id": value,
+                "estimated_credits": 0,
+            }
+        return self.request(f"/v2/batch/scrape/{value}")
+
+    def batch_scrape_cancel(self, job_id: str, *, confirm: bool = False, dry_run: bool = False) -> dict[str, Any]:
+        value = (job_id or "").strip()
+        if not JOB_ID_PATTERN.fullmatch(value):
+            raise SafetyError("batch-scrape job id format is invalid")
+        if dry_run:
+            return {
+                "operation": "batch-scrape",
+                "action": "cancel",
+                "dry_run": True,
+                "requires_confirm": True,
+                "method": "DELETE",
+                "path": f"/v2/batch/scrape/{value}",
+                "job_id": value,
+                "estimated_credits": 0,
+                "note": "No HTTP request was made. Re-run batch-scrape cancel with --confirm to cancel the job.",
+            }
+        if not confirm:
+            raise SafetyError("cancelling a batch-scrape job requires --confirm (or pass --dry-run to preview)")
+        return self.request(f"/v2/batch/scrape/{value}", method="DELETE")
+
+    def batch_scrape_errors(self, job_id: str, *, dry_run: bool = False) -> dict[str, Any]:
+        value = (job_id or "").strip()
+        if not JOB_ID_PATTERN.fullmatch(value):
+            raise SafetyError("batch-scrape job id format is invalid")
+        if dry_run:
+            return {
+                "operation": "batch-scrape",
+                "action": "errors",
+                "dry_run": True,
+                "requires_confirm": False,
+                "method": "GET",
+                "path": f"/v2/batch/scrape/{value}/errors",
+                "job_id": value,
+                "estimated_credits": 0,
+            }
+        return self.request(f"/v2/batch/scrape/{value}/errors")
+
+    @staticmethod
     def _canonical_url_from_paper_id(prefix: str, raw_id: str) -> str | None:
         scheme = (prefix or "").strip().lower()
         clean_id = (raw_id or "").strip()
@@ -1259,7 +1636,8 @@ class FirecrawlClient:
         rerank: bool = False,
     ) -> dict[str, Any]:
         norm_mode = (mode or "papers").strip().lower()
-        if norm_mode not in RESEARCH_MODES:
+        accepted_modes = RESEARCH_MODES | frozenset(RESEARCH_DEPRECATED_MODES)
+        if norm_mode not in accepted_modes:
             raise SafetyError(f"research mode must be one of: {', '.join(sorted(RESEARCH_MODES))}")
         max_limit = 20 if scrape else 100
         if type(limit) is not int or not 1 <= limit <= max_limit:
@@ -1271,6 +1649,8 @@ class FirecrawlClient:
                 raise SafetyError(f"Unsupported default-safe scrape formats: {', '.join(unknown)}")
         pairs: list[tuple[str, str]] = []
         base = "/v2/search/research"
+        deprecation_warning: str | None = None
+        effective_mode = norm_mode
         if norm_mode == "papers":
             needle = (query or "").strip()
             if not needle:
@@ -1318,18 +1698,23 @@ class FirecrawlClient:
             for anchor in seeds[1:]:
                 pairs.append(("anchor", anchor))
             endpoint = f"{base}/papers/{quote(seeds[0], safe='')}/similar"
-        else:  # github
+        else:  # deprecated alias: github -> developer
             needle = (query or "").strip()
             if not needle:
                 raise SafetyError("research github query is required")
             pairs.append(("query", needle))
             pairs.append(("k", str(limit)))
-            endpoint = f"{base}/github"
+            endpoint = "/v2/search/developer"
+            effective_mode = "developer"
+            deprecation_warning = (
+                "research --mode github is deprecated because Firecrawl removed /v2/search/research/github; "
+                "transparently redirected to GET /v2/search/developer (use 'lfc developer' directly)."
+            )
         pairs.append(("integration", "cli"))
         full_path = f"{endpoint}?{urlencode(pairs)}"
-        return {
+        plan: dict[str, Any] = {
             "operation": "research",
-            "mode": norm_mode,
+            "mode": effective_mode,
             "dry_run": True,
             "requires_confirm": True,
             "method": "GET",
@@ -1341,6 +1726,12 @@ class FirecrawlClient:
             "estimated_credits": None,
             "note": "No HTTP request was made. Review scope and re-run research with --confirm.",
         }
+        if deprecation_warning:
+            plan["requested_mode"] = norm_mode
+            plan["deprecated_mode"] = True
+            plan["deprecation_warning"] = deprecation_warning
+            plan["warning"] = deprecation_warning
+        return plan
 
     def research_search(
         self,
@@ -1381,6 +1772,8 @@ class FirecrawlClient:
             question=question,
             rerank=rerank,
         )
+        if plan.get("deprecation_warning"):
+            warnings.warn(plan["deprecation_warning"], DeprecationWarning, stacklevel=2)
         if dry_run:
             return plan
         if not confirm:
@@ -1391,6 +1784,13 @@ class FirecrawlClient:
             log_usage=True,
             requested_scope={"mode": plan["mode"], "limit": limit, "scrape": scrape},
         )
+        if plan.get("deprecation_warning"):
+            response = {
+                **response,
+                "deprecation_warning": plan["deprecation_warning"],
+                "redirected_from": f"research:{plan.get('requested_mode', 'github')}",
+                "redirected_to": "/v2/search/developer",
+            }
         if scrape:
             items_for_scrape: list[Any] | None = None
             if isinstance(response.get("results"), list):
@@ -1401,6 +1801,157 @@ class FirecrawlClient:
                 items_for_scrape = [response["paper"]]
             elif any(k in response for k in ("primaryId", "ids", "url", "pdfUrl", "readmeUrl")):
                 items_for_scrape = [response]
+            if items_for_scrape is not None:
+                response = {
+                    **response,
+                    "scraped_results": self._scrape_result_urls(
+                        items_for_scrape, limit=limit, formats=formats, country=country
+                    ),
+                }
+        return response
+
+    @staticmethod
+    def gov_preview(
+        query: str,
+        *,
+        limit: int = 10,
+        jurisdiction: str | None = None,
+        court: str | None = None,
+        court_type: str | None = None,
+        cites: list[str] | None = None,
+        domain: str | None = None,
+        sources: list[str] | None = None,
+        method: str = "GET",
+        scrape: bool = False,
+        formats: list[str] | None = None,
+    ) -> dict[str, Any]:
+        needle = (query or "").strip()
+        if not needle:
+            raise SafetyError("gov search query is required")
+        norm_method = (method or "GET").strip().upper()
+        if norm_method not in {"GET", "POST"}:
+            raise SafetyError("gov search method must be GET or POST")
+        max_limit = 20 if scrape else 100
+        if type(limit) is not int or not 1 <= limit <= max_limit:
+            raise SafetyError(f"gov search limit must be between 1 and {max_limit}")
+        selected = formats or ["markdown"]
+        if scrape:
+            unknown = [item for item in selected if item not in SCRAPE_ALLOWED_FORMATS]
+            if unknown:
+                raise SafetyError(f"Unsupported default-safe scrape formats: {', '.join(unknown)}")
+        clean_jurisdiction = jurisdiction.strip() if isinstance(jurisdiction, str) and jurisdiction.strip() else None
+        clean_court = court.strip() if isinstance(court, str) and court.strip() else None
+        clean_court_type = court_type.strip().lower() if isinstance(court_type, str) and court_type.strip() else None
+        if clean_court_type and clean_court_type not in GOV_COURT_TYPES:
+            raise SafetyError(f"gov court_type must be one of: {', '.join(sorted(GOV_COURT_TYPES))}")
+        clean_cites = [c.strip() for c in (cites or []) if isinstance(c, str) and c.strip()]
+        if len(clean_cites) > GOV_MAX_CITES:
+            raise SafetyError(f"gov cites cannot exceed {GOV_MAX_CITES} entries")
+        clean_domain = domain.strip().lower().rstrip(".") if isinstance(domain, str) and domain.strip() else None
+        clean_sources = [s.strip().lower() for s in (sources or []) if isinstance(s, str) and s.strip()]
+        bad_sources = [s for s in clean_sources if s not in GOV_SOURCES]
+        if bad_sources:
+            raise SafetyError(f"gov sources must be chosen from: {', '.join(sorted(GOV_SOURCES))}")
+
+        payload: dict[str, Any] | None = None
+        if norm_method == "POST":
+            payload = {"query": needle, "k": limit}
+            if clean_jurisdiction:
+                payload["jurisdiction"] = clean_jurisdiction
+            if clean_court:
+                payload["court"] = clean_court
+            if clean_court_type:
+                payload["courtType"] = clean_court_type
+            if clean_cites:
+                payload["cites"] = clean_cites
+            if clean_domain:
+                payload["domain"] = clean_domain
+            if clean_sources:
+                payload["sources"] = clean_sources
+            full_path = "/v2/search/gov"
+        else:
+            pairs: list[tuple[str, str]] = [("query", needle), ("k", str(limit))]
+            if clean_jurisdiction:
+                pairs.append(("jurisdiction", clean_jurisdiction))
+            if clean_court:
+                pairs.append(("court", clean_court))
+            if clean_court_type:
+                pairs.append(("courtType", clean_court_type))
+            for cite in clean_cites:
+                pairs.append(("cites", cite))
+            if clean_domain:
+                pairs.append(("domain", clean_domain))
+            for src in clean_sources:
+                pairs.append(("sources", src))
+            full_path = f"/v2/search/gov?{urlencode(pairs)}"
+
+        return {
+            "operation": "gov",
+            "dry_run": True,
+            "requires_confirm": True,
+            "method": norm_method,
+            "path": full_path,
+            "payload": payload,
+            "query": needle,
+            "limit": limit,
+            "scrape": scrape,
+            "formats": selected if scrape else [],
+            "estimated_credits": None,
+            "note": "No HTTP request was made. Review scope and re-run gov with --confirm.",
+        }
+
+    def gov_search(
+        self,
+        query: str,
+        *,
+        limit: int = 10,
+        jurisdiction: str | None = None,
+        court: str | None = None,
+        court_type: str | None = None,
+        cites: list[str] | None = None,
+        domain: str | None = None,
+        sources: list[str] | None = None,
+        method: str = "GET",
+        scrape: bool = False,
+        formats: list[str] | None = None,
+        country: str = "US",
+        confirm: bool = False,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        plan = self.gov_preview(
+            query,
+            limit=limit,
+            jurisdiction=jurisdiction,
+            court=court,
+            court_type=court_type,
+            cites=cites,
+            domain=domain,
+            sources=sources,
+            method=method,
+            scrape=scrape,
+            formats=formats,
+        )
+        if dry_run:
+            return plan
+        if not confirm:
+            raise SafetyError("gov search requires --confirm (or pass --dry-run to preview)")
+        response = self.request(
+            plan["path"],
+            method=plan["method"],
+            payload=plan["payload"],
+            log_usage=True,
+            requested_scope={"limit": limit, "scrape": scrape, "method": plan["method"]},
+        )
+        if scrape:
+            items_for_scrape: list[Any] | None = None
+            if isinstance(response.get("results"), list):
+                items_for_scrape = response["results"]
+            elif isinstance(response.get("data"), dict):
+                data = response["data"]
+                for key in ("gov", "web", "results"):
+                    if isinstance(data.get(key), list):
+                        items_for_scrape = data[key]
+                        break
             if items_for_scrape is not None:
                 response = {
                     **response,
@@ -1520,7 +2071,7 @@ class FirecrawlClient:
         prompt: str,
         *,
         urls: list[str] | None = None,
-        model: str = "spark-1-mini",
+        model: str = DEFAULT_AGENT_MODEL,
         max_credits: int = 25,
         schema: dict[str, Any] | None = None,
         schema_file: str | Path | None = None,
@@ -1564,7 +2115,7 @@ class FirecrawlClient:
             payload["schema"] = resolved_schema
         if strict_constrain_to_urls:
             payload["strictConstrainToURLs"] = True
-        return {
+        plan: dict[str, Any] = {
             "operation": "agent",
             "dry_run": True,
             "requires_confirm": True,
@@ -1575,13 +2126,23 @@ class FirecrawlClient:
             "estimated_credits": None,
             "note": "No HTTP request was made. Review maxCredits cap and re-run agent with --confirm.",
         }
+        if model in DEPRECATED_AGENT_MODELS:
+            dep_msg = (
+                f"Agent model '{model}' is deprecated upstream and routes to '{DEFAULT_AGENT_MODEL}' "
+                f"(it does not have lower pricing than '{DEFAULT_AGENT_MODEL}'). Use --model {DEFAULT_AGENT_MODEL}."
+            )
+            plan["deprecated_model"] = True
+            plan["effective_model"] = DEFAULT_AGENT_MODEL
+            plan["deprecation_warning"] = dep_msg
+            plan["warning"] = dep_msg
+        return plan
 
     def agent_start(
         self,
         prompt: str,
         *,
         urls: list[str] | None = None,
-        model: str = "spark-1-mini",
+        model: str = DEFAULT_AGENT_MODEL,
         max_credits: int = 25,
         schema: dict[str, Any] | None = None,
         schema_file: str | Path | None = None,
@@ -1598,17 +2159,26 @@ class FirecrawlClient:
             schema_file=schema_file,
             strict_constrain_to_urls=strict_constrain_to_urls,
         )
+        if plan.get("deprecation_warning"):
+            warnings.warn(plan["deprecation_warning"], DeprecationWarning, stacklevel=2)
         if dry_run:
             return plan
         if not confirm:
             raise SafetyError("agent runs autonomous multi-page extraction and requires --confirm (or --dry-run)")
-        return self.request(
+        response = self.request(
             "/v2/agent",
             method="POST",
             payload=plan["payload"],
             log_usage=True,
             requested_scope={"max_credits": max_credits, "model": model, "url_count": len(urls or [])},
         )
+        if plan.get("deprecation_warning"):
+            response = {
+                **response,
+                "deprecation_warning": plan["deprecation_warning"],
+                "effective_model": DEFAULT_AGENT_MODEL,
+            }
+        return response
 
     def agent_status(self, job_id: str) -> dict[str, Any]:
         value = job_id.strip()

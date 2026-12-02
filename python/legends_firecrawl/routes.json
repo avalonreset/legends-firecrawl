@@ -1,7 +1,9 @@
 {
   "schema": "legends-firecrawl-routes/v1",
-  "version": "0.3.9",
-  "vendor_cli": "firecrawl-cli@1.23.3",
+  "version": "0.4.0",
+  "vendor_cli": "firecrawl-cli>=1.23.3",
+  "vendor_cli_min": "1.23.3",
+  "vendor_cli_recommended": "1.30.0",
   "routes": [
     {
       "name": "credits",
@@ -13,6 +15,29 @@
       "path": "/v2/team/credit-usage",
       "charged": false,
       "risk": "read-only"
+    },
+    {
+      "name": "team-usage",
+      "aliases": [
+        "usage-historical",
+        "queue-status",
+        "team-telemetry"
+      ],
+      "method": "GET",
+      "path": "/v2/team/credit-usage/historical",
+      "charged": false,
+      "risk": "read-only",
+      "default_scope": {
+        "views": [
+          "all",
+          "historical",
+          "queue-status"
+        ],
+        "endpoints": [
+          "GET /v2/team/credit-usage/historical",
+          "GET /v2/team/queue-status"
+        ]
+      }
     },
     {
       "name": "scrape",
@@ -27,6 +52,36 @@
         "pages": 1,
         "formats": [
           "markdown"
+        ]
+      }
+    },
+    {
+      "name": "batch-scrape",
+      "aliases": [
+        "batch",
+        "scrape-batch"
+      ],
+      "method": "POST",
+      "path": "/v2/batch/scrape",
+      "charged": true,
+      "risk": "multi-page-confirm-required",
+      "default_scope": {
+        "max_urls": 25,
+        "max_urls_ceiling": 100,
+        "formats": [
+          "markdown"
+        ],
+        "actions": [
+          "start",
+          "status",
+          "cancel",
+          "errors"
+        ],
+        "endpoints": [
+          "POST /v2/batch/scrape",
+          "GET /v2/batch/scrape/{id}",
+          "DELETE /v2/batch/scrape/{id}",
+          "GET /v2/batch/scrape/{id}/errors"
         ]
       }
     },
@@ -91,8 +146,33 @@
         "endpoints": [
           "/v2/search/research/papers",
           "/v2/search/research/papers/{id}",
-          "/v2/search/research/papers/{id}/similar",
-          "/v2/search/research/github"
+          "/v2/search/research/papers/{id}/similar"
+        ],
+        "deprecated_mode_aliases": {
+          "github": "/v2/search/developer"
+        }
+      }
+    },
+    {
+      "name": "gov",
+      "aliases": [
+        "gov-search",
+        "government-search"
+      ],
+      "method": "GET",
+      "path": "/v2/search/gov",
+      "charged": true,
+      "risk": "bounded-search-confirm-required",
+      "default_scope": {
+        "limit": 10,
+        "scrape": false,
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "sources": [
+          "gov",
+          "web"
         ]
       }
     },
@@ -136,6 +216,20 @@
       }
     },
     {
+      "name": "crawl-preview",
+      "aliases": [
+        "crawl-params-preview"
+      ],
+      "method": "POST",
+      "path": "/v2/crawl/params-preview",
+      "charged": false,
+      "risk": "read-only-or-local-preview",
+      "default_scope": {
+        "limit": 25,
+        "max_depth": 2
+      }
+    },
+    {
       "name": "crawl",
       "aliases": [
         "site-crawl"
@@ -160,6 +254,36 @@
       "risk": "read-only"
     },
     {
+      "name": "crawl-cancel",
+      "aliases": [
+        "cancel-crawl"
+      ],
+      "method": "DELETE",
+      "path": "/v2/crawl/{id}",
+      "charged": false,
+      "risk": "cancel-confirm-required"
+    },
+    {
+      "name": "crawl-errors",
+      "aliases": [
+        "crawl-err"
+      ],
+      "method": "GET",
+      "path": "/v2/crawl/{id}/errors",
+      "charged": false,
+      "risk": "read-only"
+    },
+    {
+      "name": "crawl-active",
+      "aliases": [
+        "active-crawls"
+      ],
+      "method": "GET",
+      "path": "/v2/crawl/active",
+      "charged": false,
+      "risk": "read-only"
+    },
+    {
       "name": "agent",
       "aliases": [
         "web-agent",
@@ -171,7 +295,16 @@
       "risk": "agent-confirm-required",
       "default_scope": {
         "max_credits": 25,
-        "model": "spark-1-mini"
+        "model": "spark-2",
+        "supported_models": [
+          "spark-2",
+          "spark-1-mini",
+          "spark-1-pro"
+        ],
+        "deprecated_models": [
+          "spark-1-mini",
+          "spark-1-pro"
+        ]
       }
     },
     {

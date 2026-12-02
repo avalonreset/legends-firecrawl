@@ -21,27 +21,34 @@ lfc doctor
 
 | Command | Purpose |
 | --- | --- |
-| `lfc version` / `python -m legends_firecrawl version` | Print module and expected vendor CLI version |
-| `lfc doctor [--offline]` | Check module layout, Python version, `firecrawl-cli@1.23.3`, and `FIRECRAWL_API_KEY` |
+| `lfc version` / `python -m legends_firecrawl version` | Print module version and minimum/recommended vendor CLI versions |
+| `lfc doctor [--offline]` | Check module layout, Python version, `firecrawl-cli>=1.23.3` (recommended `1.30.0`), and `FIRECRAWL_API_KEY` |
 | `lfc routes` / `lfc route <operation>` | List supported operations and default scope bounds |
 | `lfc estimate <operation> [--limit <n>] [--formats <csv>]` | Offline scope and page ceiling estimate |
 | `lfc credits` / `lfc cost` | Check live account credit usage or local usage ledger summary |
+| `lfc team-usage [--view all\|historical\|queue-status] [--by-api-key] [--dry-run]` | Read free team telemetry: historical credit usage (`GET /v2/team/credit-usage/historical`) and scrape queue status (`GET /v2/team/queue-status`) |
 | `lfc scrape <url> [--formats markdown,links] [--receipt] [--no-save]` | Bounded single-page scrape with automatic local JSON capture |
+| `lfc batch-scrape start (--urls u1,u2 \| --urls-file file) [--max-urls 25] [--formats markdown] [--confirm] [--dry-run]` | Start a spend-capped multi-URL batch scrape via `POST /v2/batch/scrape` (hard ceiling 100 URLs; `--confirm` required) |
+| `lfc batch-scrape <status\|cancel\|errors> <job_id> [--confirm] [--dry-run]` | Check (`GET /v2/batch/scrape/{id}`), cancel (`DELETE /v2/batch/scrape/{id}`, `--confirm` required), or inspect errors (`GET /v2/batch/scrape/{id}/errors`) |
 | `lfc map <url> [--limit 100] [--search <terms>]` | Discover URLs on a target domain |
 | `lfc search "<query>" [--limit 5] [--scrape-results]` | Bounded web search via official Firecrawl API |
 | `lfc developer "<query>" [--limit 10] [--scrape] [--confirm] [--dry-run]` | Search Firecrawl's coding-agent index (`GET /v2/search/developer`: GitHub issues, merged PRs, READMEs, curated docs) |
-| `lfc research "<query>" [--limit 10] [--mode papers\|inspect\|related\|read\|github] [--scrape] [--confirm] [--dry-run]` | Search Firecrawl's ~43M scientific paper abstract index (`GET /v2/search/research/papers`, arXiv, PubMed, bioRxiv, medRxiv) |
+| `lfc research "<query>" [--limit 10] [--mode papers\|inspect\|related\|read] [--scrape] [--confirm] [--dry-run]` | Search Firecrawl's ~43M scientific paper abstract index (`GET /v2/search/research/papers`, arXiv, PubMed, bioRxiv, medRxiv). Legacy `--mode github` is deprecated because `/v2/search/research/github` was removed upstream and transparently redirects to `GET /v2/search/developer` with a deprecation warning. |
+| `lfc gov "<query>" [--limit 10] [--jurisdiction us-ca] [--court scotus] [--court-type ...] [--cites ...] [--domain irs.gov] [--sources gov,web] [--method get\|post] [--scrape] [--confirm] [--dry-run]` | Search Firecrawl's Government Index (`GET`/`POST /v2/search/gov`) across federal, state, and local legal and regulatory sources |
 | `lfc parse <file> [--formats markdown,links] [--query "<prompt>"] [--confirm] [--dry-run]` | Parse a local file (HTML, PDF, DOCX, DOC, ODT, RTF, XLSX, XLS; symlink refused; 1 credit estimate) via `POST /v2/parse` |
-| `lfc agent "<prompt>" [--urls u1,u2] [--model spark-1-mini\|spark-1-pro] [--max-credits 25] [--confirm] [--dry-run]` | Start an AI web extraction agent via `POST /v2/agent` with hard `--max-credits` cap (1-500) |
+| `lfc agent "<prompt>" [--urls u1,u2] [--model spark-2] [--max-credits 25] [--confirm] [--dry-run]` | Start an AI web extraction agent via `POST /v2/agent` with default model `spark-2` and hard `--max-credits` cap (1-500). Legacy `spark-1-mini` and `spark-1-pro` remain accepted with a deprecation warning because upstream routes them to `spark-2` (they are not cheaper). |
 | `lfc agent-status <job_id> [--cancel --confirm] [--dry-run]` | Check (`GET /v2/agent/{id}`) or cancel (`DELETE /v2/agent/{id}`) an agent job |
 | `lfc interact <scrape_id> (--prompt "<text>" \| --code "<code>" \| --stop) [--confirm] [--dry-run]` | Execute prompt/code or stop an interactive browser session bound to a scrape (`/v2/scrape/{id}/interact`) |
 | `lfc monitor <create\|list\|get\|update\|delete\|run\|checks\|check> ... [--confirm] [--dry-run]` | Manage recurring change-tracking monitors via `/v2/monitor` (`--confirm` required on mutating actions) |
 | `lfc search-feedback <search_id> --rating good\|bad\|partial [--valuable-sources ...] [--missing-content ...] [--dry-run]` | Submit search quality feedback (`POST /v2/search/{searchId}/feedback`; free, refunds 1 credit on first submission) |
 | `lfc resolve <domain_or_breadcrumb> [--path-hint <slug>] [--title "<title>"] [--require-candidate] [--scrape]` | Resolve an exact inner URL on a domain from a SERP breadcrumb or slug/title hint and optionally scrape it |
 | `lfc scrape-serp <serp.json> [--limit N] [--resolve-goto] (--confirm \| --dry-run) [--allow-unverified-serp]` | Scrape the organic URLs of a saved legends-dataforseo SERP envelope (`--dry-run` previews targets offline). Google now wraps organic links as `google.com/goto?url=...` (no real URL in the item); those are listed under `needs_resolve` and never scraped raw. `--resolve-goto` resolves each through `resolve_url(..., require_candidate=True)` (breadcrumb host or closed-allowlist `website_name` platform such as `Reddit · r/<sub>` plus path hint and title via map/search, about 2-3 extra credits per item; never slug-guesses business names and never substitutes a platform homepage) and scrapes the inner page, recording `resolution_basis` and preserving resolved URLs in `pages` even when downstream scraping fails. Fails closed: refused before HTTP unless every organic block has `serp_integrity.verified: true` with `verified_basis` in {'independent_consensus', 'independent_consensus_repaired'} (protected, clean, not unresolved), so unverified, unprotected, missing/untrusted-basis, `suspect_decoy`, `suspect_poisoned` and `unverified_decoy` SERPs are all refused; `--serp-envelope` adds the same gate to `scrape` / `resolve`. Override only with `--allow-unverified-serp` (alias `--allow-suspect-serp`; loud warning). |
-| `lfc crawl-preview <url> [--limit 25] [--max-depth 2]` | Offline preview of crawl scope and bounds |
+| `lfc crawl-preview <url> [--limit 25] [--max-depth 2] [--prompt "<text>" --confirm\|--dry-run]` | Offline preview of crawl bounds, or prompt-generated crawl parameters via `POST /v2/crawl/params-preview` when `--prompt` is passed |
 | `lfc crawl <url> [--limit 25] [--max-depth 2] --confirm` | Execute a bounded multi-page crawl after preview confirmation |
 | `lfc crawl-status <job_id>` | Check asynchronous crawl status and archive returned results |
+| `lfc crawl-cancel <job_id> [--confirm] [--dry-run]` | Cancel a running crawl job via `DELETE /v2/crawl/{id}` |
+| `lfc crawl-errors <job_id> [--dry-run]` | Inspect per-URL crawl errors via `GET /v2/crawl/{id}/errors` |
+| `lfc crawl-active [--dry-run]` | List active team crawls via `GET /v2/crawl/active` |
 | `lax search "<term>"` / `lax inspect <provider> [--full]` / `lax audit` | Offline Alexandria catalog discovery (114 providers, 797 capabilities) |
 | `lax query <provider> <capability> [--options JSON] [--confirm]` | Preview (default) or submit (`--confirm`) an official Alexandria query |
 | `lax captures [--legacy]` | List local Alexandria response captures |

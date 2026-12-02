@@ -1,4 +1,4 @@
-"""Hermetic tests for Firecrawl v2 / firecrawl-cli@1.23.3 catalog expansion."""
+"""Hermetic tests for Firecrawl v2 catalog routes, deprecations, and safety gates."""
 
 from __future__ import annotations
 
@@ -39,12 +39,21 @@ def run_cli(*args: str, env_extra: dict[str, str] | None = None) -> subprocess.C
 def test_routes_catalog_includes_all_v2_capabilities():
     catalog = client.load_routes()
     assert catalog["schema"] == "legends-firecrawl-routes/v1"
-    assert catalog["vendor_cli"] == "firecrawl-cli@1.23.3"
+    assert catalog["vendor_cli"] == "firecrawl-cli>=1.23.3"
+    assert catalog["vendor_cli_min"] == "1.23.3"
+    assert catalog["vendor_cli_recommended"] == "1.30.0"
     by_name = {item["name"]: item for item in catalog["routes"]}
     expected = {
+        "team-usage": ("GET", "/v2/team/credit-usage/historical", False),
+        "batch-scrape": ("POST", "/v2/batch/scrape", True),
         "developer": ("GET", "/v2/search/developer", True),
         "research": ("GET", "/v2/search/research/papers", True),
+        "gov": ("GET", "/v2/search/gov", True),
         "parse": ("POST", "/v2/parse", True),
+        "crawl-preview": ("POST", "/v2/crawl/params-preview", False),
+        "crawl-cancel": ("DELETE", "/v2/crawl/{id}", False),
+        "crawl-errors": ("GET", "/v2/crawl/{id}/errors", False),
+        "crawl-active": ("GET", "/v2/crawl/active", False),
         "agent": ("POST", "/v2/agent", True),
         "agent-status": ("GET", "/v2/agent/{id}", False),
         "interact": ("POST", "/v2/scrape/{id}/interact", True),
@@ -58,11 +67,19 @@ def test_routes_catalog_includes_all_v2_capabilities():
         assert by_name[name]["charged"] is charged
         assert client.route_for(name)["name"] == name
 
+    assert "/v2/search/research/github" not in by_name["research"]["default_scope"]["endpoints"]
+    assert by_name["research"]["default_scope"]["deprecated_mode_aliases"]["github"] == "/v2/search/developer"
+    assert by_name["agent"]["default_scope"]["model"] == "spark-2"
+
     assert client.estimate("developer", limit=15)["page_or_result_ceiling"] == 15
     assert client.estimate("research", limit=20)["page_or_result_ceiling"] == 20
+    assert client.estimate("gov", limit=12)["page_or_result_ceiling"] == 12
+    assert client.estimate("batch-scrape", limit=18)["page_or_result_ceiling"] == 18
     assert client.estimate("parse")["estimated_credits"] == 1
     assert client.estimate("search-feedback")["estimated_credits"] == 0
+    assert client.estimate("team-usage")["estimated_credits"] == 0
     assert client.estimate("agent")["requested_scope"]["max_credits"] == 25
+    assert client.estimate("agent")["requested_scope"]["model"] == "spark-2"
 
 
 def test_developer_dry_run_confirm_guard_and_mocked_http(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -141,7 +158,13 @@ def test_research_modes_dry_run_confirm_guard_and_mocked_http(monkeypatch: pytes
     assert "rerank=true" in rel_plan["path"]
 
     gh_plan = client.FirecrawlClient.research_preview("queue worker shutdown", mode="github", limit=5)
-    assert gh_plan["path"].startswith("/v2/search/research/github?")
+    assert gh_plan["path"].startswith("/v2/search/developer?")
+    assert "/v2/search/research/github" not in gh_plan["path"]
+    assert gh_plan["mode"] == "developer"
+    assert gh_plan["requested_mode"] == "github"
+    assert gh_plan["deprecated_mode"] is True
+    assert "deprecated" in gh_plan["deprecation_warning"].lower()
+    assert "/v2/search/developer" in gh_plan["deprecation_warning"]
 
     with pytest.raises(client.SafetyError, match="paper id"):
         client.FirecrawlClient.research_preview(mode="inspect", paper_id="../etc/passwd")
@@ -226,16 +249,23 @@ def test_agent_and_agent_status_guards_and_mocked_http(monkeypatch: pytest.Monke
     plan = client.FirecrawlClient.agent_preview(
         "Extract pricing tiers",
         urls=["https://example.com/pricing"],
-        model="spark-1-mini",
         max_credits=15,
         schema_file=schema_path,
         strict_constrain_to_urls=True,
     )
     assert plan["dry_run"] is True
     assert plan["path"] == "/v2/agent"
+    assert plan["payload"]["model"] == "spark-2"
+    assert "deprecated_model" not in plan
     assert plan["payload"]["maxCredits"] == 15
     assert plan["payload"]["strictConstrainToURLs"] is True
     assert plan["payload"]["schema"]["type"] == "object"
+
+    legacy_plan = client.FirecrawlClient.agent_preview("Extract pricing tiers", model="spark-1-mini", max_credits=10)
+    assert legacy_plan["payload"]["model"] == "spark-1-mini"
+    assert legacy_plan["deprecated_model"] is True
+    assert legacy_plan["effective_model"] == "spark-2"
+    assert "spark-2" in legacy_plan["deprecation_warning"]
 
     with pytest.raises(client.SafetyError, match="max_credits"):
         client.FirecrawlClient.agent_preview("Extract", max_credits=9999)

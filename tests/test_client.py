@@ -161,15 +161,22 @@ def test_routes_and_estimates_are_intent_first():
     routes = client.load_routes()["routes"]
     assert {item["name"] for item in routes} == {
         "credits",
+        "team-usage",
         "scrape",
+        "batch-scrape",
         "map",
         "search",
         "developer",
         "research",
+        "gov",
         "parse",
         "resolve",
+        "crawl-preview",
         "crawl",
         "crawl-status",
+        "crawl-cancel",
+        "crawl-errors",
+        "crawl-active",
         "agent",
         "agent-status",
         "interact",
@@ -184,6 +191,12 @@ def test_routes_and_estimates_are_intent_first():
     parse_est = client.estimate("parse")
     assert parse_est["page_or_result_ceiling"] == 1
     assert parse_est["estimated_credits"] == 1
+    batch_est = client.estimate("batch-scrape", limit=15)
+    assert batch_est["page_or_result_ceiling"] == 15
+    gov_est = client.estimate("gov", limit=12)
+    assert gov_est["page_or_result_ceiling"] == 12
+    tu_est = client.estimate("team-usage")
+    assert tu_est["estimated_credits"] == 0
 
 
 def test_resolve_url_parses_breadcrumb_and_scores_candidates(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -554,6 +567,11 @@ def test_ledger_normalizes_all_v2_dynamic_routes_and_ignores_bool_credits(tmp_pa
     assert client._normalize_ledger_route("/v2/monitor/mon_123/checks?limit=5") == "/v2/monitor/{id}/checks"
     assert client._normalize_ledger_route("/v2/monitor/mon_123/checks/chk_9") == "/v2/monitor/{id}/checks/{checkId}"
     assert client._normalize_ledger_route("/v2/crawl/job_1234567890ab") == "/v2/crawl/{id}"
+    assert client._normalize_ledger_route("/v2/crawl/job_1234567890ab/errors") == "/v2/crawl/{id}/errors"
+    assert client._normalize_ledger_route("/v2/crawl/active") == "/v2/crawl/active"
+    assert client._normalize_ledger_route("/v2/crawl/params-preview") == "/v2/crawl/params-preview"
+    assert client._normalize_ledger_route("/v2/batch/scrape/job_1234567890ab") == "/v2/batch/scrape/{id}"
+    assert client._normalize_ledger_route("/v2/batch/scrape/job_1234567890ab/errors") == "/v2/batch/scrape/{id}/errors"
     assert client._normalize_ledger_route("/v2/agent/ag_1234567890ab") == "/v2/agent/{id}"
     assert client._normalize_ledger_route("/v2/search/srch_123/feedback") == "/v2/search/{id}/feedback"
     assert client._normalize_ledger_route("/v2/search/developer?query=abc") == "/v2/search/developer"
