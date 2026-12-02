@@ -110,7 +110,7 @@ def render_slot_2() -> None:
     pillars = [
         (
             "01",
-            "15-route Firecrawl v2 CLI",
+            "22-route Firecrawl v2 CLI",
             [
                 "Scrape, map, crawl, parse PDFs/DOCX,",
                 "search 43M papers &amp; dev docs, or run",
@@ -269,12 +269,12 @@ def render_slot_4() -> None:
         assert ltx + width(lln, bd) <= x0 + box_w - 12, f"Left chamber line overflows: {lln}"
         body += t.run(ltx, 94 + 18 * j, bd, lln, lcol, "400")
 
-    # Right chamber: 15 Firecrawl v2 Routes + 114 Alexandria Providers
+    # Right chamber: 22 Firecrawl v2 Routes + 114 Alexandria Providers
     rx0 = x1 - box_w
     body += f'  <rect x="{rx0}" y="52" width="{box_w}" height="{box_h}" rx="3" fill="#0c0507" {RED_HAIR}/>\n'
     rgx, rgy = rx0 + 16, 68
     body += f'  <rect x="{rgx}" y="{rgy}" width="52" height="60" rx="3" fill="#000000" stroke="#ff0000" stroke-opacity="0.55" stroke-width="1"/>\n'
-    body += t.run(rgx + 26, rgy + 24, ti, "15+114", "#ffffff", "700", "middle")
+    body += t.run(rgx + 26, rgy + 24, ti, "22+114", "#ffffff", "700", "middle")
     body += t.run(rgx + 26, rgy + 41, lb, "ROUTES", "#ff0000", "700", "middle")
     body += f'  <rect x="{rgx + 8}" y="{rgy + 48}" width="36" height="4" rx="2" fill="#ffffff"/>\n'
 

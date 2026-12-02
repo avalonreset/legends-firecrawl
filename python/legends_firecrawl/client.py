@@ -1266,10 +1266,16 @@ class FirecrawlClient:
         target = _safe_local_path(urls_file)
         if not target.exists() or not target.is_file():
             raise SafetyError(f"Batch URLs file does not exist or is not a regular file: {target.name}")
-        if target.stat().st_size > 2 * 1024 * 1024:
-            raise SafetyError("Batch URLs file exceeds maximum size limit (2 MB)")
+        try:
+            if target.stat().st_size > 2 * 1024 * 1024:
+                raise SafetyError("Batch URLs file exceeds maximum size limit (2 MB)")
+            content = target.read_text(encoding="utf-8-sig")
+        except SafetyError:
+            raise
+        except (OSError, UnicodeDecodeError) as exc:
+            raise SafetyError(f"Cannot read batch URLs file {target.name}: {exc.__class__.__name__}") from None
         lines: list[str] = []
-        for raw_line in target.read_text(encoding="utf-8").splitlines():
+        for raw_line in content.splitlines():
             cleaned = raw_line.strip()
             if cleaned and not cleaned.startswith("#"):
                 lines.append(cleaned)
@@ -1946,12 +1952,16 @@ class FirecrawlClient:
             items_for_scrape: list[Any] | None = None
             if isinstance(response.get("results"), list):
                 items_for_scrape = response["results"]
+            elif isinstance(response.get("data"), list):
+                items_for_scrape = response["data"]
             elif isinstance(response.get("data"), dict):
                 data = response["data"]
+                combined: list[Any] = []
                 for key in ("gov", "web", "results"):
-                    if isinstance(data.get(key), list):
-                        items_for_scrape = data[key]
-                        break
+                    val = data.get(key)
+                    if isinstance(val, list):
+                        combined.extend(val)
+                items_for_scrape = combined
             if items_for_scrape is not None:
                 response = {
                     **response,

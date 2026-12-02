@@ -268,3 +268,13 @@ def test_readme_route_count_and_evidence_examples_match_cli():
     assert "15%20firecrawl%20v2" not in readme
     assert "lfc evidence inventory ./evidence-bank" in readme
     assert "Agent setup (via `cto-legends`)" in readme
+
+    render_cards = (ROOT / "scripts" / "render_cards.py").read_text(encoding="utf-8")
+    assert f"{route_count}-route Firecrawl v2 CLI" in render_cards
+    assert f'"{route_count}+114"' in render_cards
+    assert "15-route" not in render_cards
+    assert "15+114" not in render_cards
+    for svg_name in ("slot-2-three-pillars.svg", "slot-4-serp-to-markdown.svg"):
+        svg_bytes = (ROOT / "assets" / "cards" / "r1" / svg_name).read_bytes()
+        assert b"\r\n" not in svg_bytes
+        assert b"<text" not in svg_bytes

@@ -451,3 +451,112 @@ def test_mcp_tools_snapshot_matches_3_42_0():
         "firecrawl_save_skill",
     ):
         assert expected in tool_names
+
+
+def test_gov_search_scrape_concatenates_gov_web_results_and_handles_list_data(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.setattr(client, "validate_public_url", lambda v, **kw: v)
+    instance = runtime(tmp_path, monkeypatch)
+
+    # Case 1: empty data.gov alongside populated data.web must still scrape data.web.
+    scraped_urls: list[str] = []
+
+    def fake_request_empty_gov(path: str, **kwargs):
+        if path.startswith("/v2/search/gov"):
+            return {"success": True, "data": {"gov": [], "web": [{"url": "https://www.irs.gov/forms-pubs"}]}}
+        if path == "/v2/scrape":
+            scraped_urls.append(kwargs["payload"]["url"])
+            return {"success": True, "data": {"markdown": "# IRS Forms"}}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(instance, "request", fake_request_empty_gov)
+    res_empty_gov = instance.gov_search("IRS forms", method="POST", scrape=True, confirm=True)
+    assert scraped_urls == ["https://www.irs.gov/forms-pubs"]
+    assert [item["url"] for item in res_empty_gov["scraped_results"]] == ["https://www.irs.gov/forms-pubs"]
+
+    # Case 2: combined non-empty data.gov + data.web scrapes both buckets and deduplicates.
+    scraped_urls.clear()
+
+    def fake_request_combined(path: str, **kwargs):
+        if path.startswith("/v2/search/gov"):
+            return {
+                "success": True,
+                "data": {
+                    "gov": [{"url": "https://www.supremecourt.gov/opinions/case-1"}],
+                    "web": [
+                        {"url": "https://www.supremecourt.gov/opinions/case-1"},
+                        {"url": "https://www.irs.gov/forms-pubs"},
+                    ],
+                },
+            }
+        if path == "/v2/scrape":
+            scraped_urls.append(kwargs["payload"]["url"])
+            return {"success": True, "data": {"markdown": f"# {kwargs['payload']['url']}"}}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(instance, "request", fake_request_combined)
+    res_combined = instance.gov_search("IRS and SCOTUS", limit=5, scrape=True, confirm=True)
+    assert scraped_urls == [
+        "https://www.supremecourt.gov/opinions/case-1",
+        "https://www.irs.gov/forms-pubs",
+    ]
+    assert [item["url"] for item in res_combined["scraped_results"]] == scraped_urls
+
+    # Case 3: direct list under response["data"] is also scraped.
+    scraped_urls.clear()
+
+    def fake_request_list_data(path: str, **kwargs):
+        if path.startswith("/v2/search/gov"):
+            return {"success": True, "data": [{"url": "https://www.fda.gov/guidance"}]}
+        if path == "/v2/scrape":
+            scraped_urls.append(kwargs["payload"]["url"])
+            return {"success": True, "data": {"markdown": "# FDA"}}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(instance, "request", fake_request_list_data)
+    res_list = instance.gov_search("FDA guidance", scrape=True, confirm=True)
+    assert scraped_urls == ["https://www.fda.gov/guidance"]
+    assert [item["url"] for item in res_list["scraped_results"]] == ["https://www.fda.gov/guidance"]
+
+
+def test_batch_scrape_urls_file_handles_utf8_bom_and_wraps_decode_or_os_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    # UTF-8 with BOM (common on Windows PowerShell / Notepad) must parse cleanly.
+    bom_file = tmp_path / "bom_urls.txt"
+    bom_file.write_bytes(b"\xef\xbb\xbfhttps://example.com/bom\r\n# comment\r\nhttps://example.com/two\r\n")
+    monkeypatch.setattr(client, "validate_public_url", lambda v, **kw: v)
+    plan = client.FirecrawlClient.batch_scrape_preview(urls_file=bom_file)
+    assert plan["payload"]["urls"] == ["https://example.com/bom", "https://example.com/two"]
+
+    cli_bom = run_cli("batch-scrape", "start", "--urls-file", str(bom_file), "--dry-run")
+    assert cli_bom.returncode == 0, cli_bom.stderr
+    assert json.loads(cli_bom.stdout)["payload"]["urls"] == ["https://example.com/bom", "https://example.com/two"]
+
+    # Non-UTF-8 / binary file raises SafetyError (and CLI exits 2 with JSON, never a traceback).
+    bad_utf8 = tmp_path / "binary_urls.txt"
+    bad_utf8.write_bytes(b"\xff\xfe\x00\x00not-utf8")
+    with pytest.raises(client.SafetyError, match="Cannot read batch URLs file.*UnicodeDecodeError"):
+        client.FirecrawlClient.batch_scrape_preview(urls_file=bad_utf8)
+
+    cli_bad = run_cli("batch-scrape", "start", "--urls-file", str(bad_utf8), "--dry-run")
+    assert cli_bad.returncode == 2
+    assert "Traceback" not in cli_bad.stderr
+    err_payload = json.loads(cli_bad.stdout)
+    assert err_payload["success"] is False
+    assert "UnicodeDecodeError" in err_payload["error"]
+
+    # Unreadable file (OSError) also raises SafetyError instead of raw OSError.
+    unreadable = tmp_path / "unreadable_urls.txt"
+    unreadable.write_text("https://example.com/a\n", encoding="utf-8")
+    orig_read_text = Path.read_text
+
+    def fail_read_text(self: Path, *args, **kwargs):
+        if self.resolve() == unreadable.resolve():
+            raise PermissionError("access denied")
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fail_read_text)
+    with pytest.raises(client.SafetyError, match="Cannot read batch URLs file.*PermissionError"):
+        client.FirecrawlClient.batch_scrape_preview(urls_file=unreadable)

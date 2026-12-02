@@ -117,6 +117,30 @@ def test_verified_true_with_untrusted_basis_fails_closed_with_reason(basis):
     assert "verified_basis" in str(exc.value) and "independent_consensus" in str(exc.value)
 
 
+@pytest.mark.parametrize("basis", [["independent_consensus"], {"basis": "independent_consensus"}, [], {}])
+@pytest.mark.parametrize("verified_flag", [True, False])
+def test_malformed_non_hashable_verified_basis_fails_closed_without_typeerror(tmp_path, basis, verified_flag):
+    env = envelope("clean", verified=verified_flag)
+    env["tasks"][0]["result"][0]["serp_integrity"]["verified_basis"] = basis
+    verdict = serp_verdict(env)
+    assert verdict["verified"] is False
+    if verified_flag:
+        assert any("verified_basis" in r and "independent_consensus" in r for r in verdict["reasons"])
+        assert any("verified_basis" in w for w in verdict["warnings"])
+    with pytest.raises(SuspectSerpError) as exc:
+        guard_serp(env)
+    assert exc.value.verdict["verified"] is False
+
+    path = tmp_path / "malformed_basis.json"
+    path.write_text(json.dumps(env), encoding="utf-8")
+    res = run_cli("scrape-serp", str(path), "--confirm", "--no-save")
+    assert res.returncode == 2
+    assert "Traceback" not in res.stderr
+    payload = json.loads(res.stdout)
+    assert payload["success"] is False
+    assert payload["serp_provenance"]["verified"] is False
+
+
 def test_verified_true_with_integrity_field_omitted_fails_closed_with_reason():
     env = envelope("clean", verified=True)
     del env["tasks"][0]["result"][0]["serp_integrity"]["integrity"]

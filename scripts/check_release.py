@@ -104,6 +104,28 @@ def tracked_files() -> list[Path]:
     return [ROOT / line.strip() for line in out.splitlines() if line.strip()]
 
 
+def extract_markdown_links(text: str) -> list[str]:
+    return re.findall(r"\[[^\]]*\]\(([^)]+)\)", text) + re.findall(
+        r"\[!\[[^\]]*\]\([^)]+\)\]\(([^)]+)\)", text
+    )
+
+
+def check_markdown_links(path: Path, text: str, root: Path = ROOT) -> list[str]:
+    issues: list[str] = []
+    rel = path.relative_to(root).as_posix()
+    resolved_root = root.resolve()
+    for target_link in extract_markdown_links(text):
+        if target_link.startswith(("https://", "http://", "mailto:", "#")):
+            continue
+        cleaned = unquote(target_link.split("#", 1)[0].split("?", 1)[0]).strip()
+        if not cleaned:
+            continue
+        resolved = (path.parent / cleaned).resolve()
+        if not resolved.is_relative_to(resolved_root) or not resolved.exists():
+            issues.append(f"Broken or external local link in {rel}: {target_link}")
+    return issues
+
+
 def check_release() -> list[str]:
     issues: list[str] = []
 
@@ -203,15 +225,7 @@ def check_release() -> list[str]:
             if suffix == ".md" and rel != "skills/cto-legends/SKILL.md":
                 if "\u2014" in text or "\u2013" in text:
                     issues.append(f"Typography dash (em/en dash) found in {rel}")
-                for target_link in re.findall(r"\[[^\]]*\]\(([^)]+)\)", text):
-                    if target_link.startswith(("https://", "http://", "mailto:", "#")):
-                        continue
-                    cleaned = unquote(target_link.split("#", 1)[0].split("?", 1)[0]).strip()
-                    if not cleaned:
-                        continue
-                    resolved = (p.parent / cleaned).resolve()
-                    if not resolved.is_relative_to(ROOT.resolve()) or not resolved.exists():
-                        issues.append(f"Broken or external local link in {rel}: {target_link}")
+                issues.extend(check_markdown_links(p, text, ROOT))
 
     return issues
 

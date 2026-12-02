@@ -120,7 +120,7 @@ def _integrities(envelope: Any) -> list[dict[str, Any]]:
 
 def _block_verified(integrity: dict[str, Any]) -> bool:
     basis = integrity.get("verified_basis")
-    if basis not in TRUSTED_VERIFIED_BASES:
+    if not isinstance(basis, str) or basis not in TRUSTED_VERIFIED_BASES:
         return False
     organic_count = integrity.get("organic_count")
     return (integrity.get("verified") is True
@@ -159,12 +159,12 @@ def serp_verdict(envelope: Any) -> dict[str, Any]:
             if isinstance(r, str) and r not in reasons:
                 reasons.append(r)
         basis = integrity.get("verified_basis")
-        if basis in LEGACY_PROVIDER_ONLY_BASES:
+        if isinstance(basis, str) and basis in LEGACY_PROVIDER_ONLY_BASES:
             msg = f"SERP used legacy provider-only verification basis ({basis}) without independent consensus"
             if msg not in reasons:
                 reasons.append(msg)
             warnings.append(msg + "; re-pull through the SERP Truth Gate.")
-        elif integrity.get("verified") is True and basis not in TRUSTED_VERIFIED_BASES:
+        elif integrity.get("verified") is True and (not isinstance(basis, str) or basis not in TRUSTED_VERIFIED_BASES):
             msg = (f"SERP verified_basis is not trusted independent consensus ({basis!r}); "
                    "serp_integrity.verified=true with verified_basis in "
                    "{'independent_consensus', 'independent_consensus_repaired'} is required")

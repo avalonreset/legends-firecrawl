@@ -3,7 +3,7 @@
 [![release](https://img.shields.io/github/v/release/avalonreset/legends-firecrawl?label=release&sort=date&style=flat-square&labelColor=000000&color=ff0000)](https://github.com/avalonreset/legends-firecrawl/releases/latest)
 [![checks](https://img.shields.io/github/actions/workflow/status/avalonreset/legends-firecrawl/contract.yml?branch=main&label=checks&style=flat-square&labelColor=000000)](https://github.com/avalonreset/legends-firecrawl/actions/workflows/contract.yml)
 [![python](https://img.shields.io/badge/python-3.11%2B-000000?style=flat-square&labelColor=000000&color=ff0000)](pyproject.toml)
-[![node](https://img.shields.io/badge/node-22%2B-000000?style=flat-square&labelColor=000000&color=ff0000)](package.json)
+[![node](https://img.shields.io/badge/node-22%2B-000000?style=flat-square&labelColor=000000&color=ff0000)](.github/workflows/behavior.yml)
 [![routes](https://img.shields.io/badge/routes-22%20firecrawl%20v2%20%2B%20114%20alexandria-000000?style=flat-square&labelColor=000000&color=ff0000)](python/legends_firecrawl/routes.json)
 [![license](https://img.shields.io/github/license/avalonreset/legends-firecrawl?label=license&style=flat-square&labelColor=000000&color=666666)](LICENSE)
 
@@ -121,7 +121,7 @@ Create an API key at [gambit.cto-legends.com/wallet](https://gambit.cto-legends.
 <details>
 <summary><strong>Capture storage, offline evidence reuse, and Empire handoff (<code>lfc evidence</code>)</strong></summary>
 
-Live `lfc` operations (`scrape`, `scrape-serp`, `map`, `search`, `resolve`, `developer`, `research`, `parse`, `agent`, `agent-status`, `interact`, `monitor`, `search-feedback`, `crawl`, and `crawl-status`) and confirmed `lax query` runs automatically save:
+Live `lfc` API operations and confirmed `lax query` runs automatically save:
 
 - **Untouched JSON response:** `var/captures/firecrawl/` under `~/.legends-firecrawl/research` (or the workspace selected by `LEGENDS_FIRECRAWL_CAPTURE_ROOT`).
 - **Markdown vault reference card:** `vault/captures/firecrawl/` with request provenance, capture paths (`_capture`), and content hashes.

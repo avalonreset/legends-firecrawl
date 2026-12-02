@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes apply to the latest released version (`0.3.7`) on `main`.
+Security fixes apply to the latest released version on `main`.
 
 ## Security Design
 
