@@ -198,7 +198,7 @@ def export_capture(capture,destination,*,workspace,request=None,endpoint=None,ob
         observed_at=observed_at or m.get('timestamp'))
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(description=__doc__)
+    parser=argparse.ArgumentParser(prog='lfc evidence',description=__doc__)
     sub=parser.add_subparsers(dest='command',required=True)
     for name in ('export','export-capture'):
         p=sub.add_parser(name);p.add_argument('response');p.add_argument('destination');p.add_argument('--workspace',required=True)

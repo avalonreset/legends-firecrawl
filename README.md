@@ -4,7 +4,7 @@
 [![checks](https://img.shields.io/github/actions/workflow/status/avalonreset/legends-firecrawl/contract.yml?branch=main&label=checks&style=flat-square&labelColor=000000)](https://github.com/avalonreset/legends-firecrawl/actions/workflows/contract.yml)
 [![python](https://img.shields.io/badge/python-3.11%2B-000000?style=flat-square&labelColor=000000&color=ff0000)](pyproject.toml)
 [![node](https://img.shields.io/badge/node-22%2B-000000?style=flat-square&labelColor=000000&color=ff0000)](package.json)
-[![routes](https://img.shields.io/badge/routes-15%20firecrawl%20v2%20%2B%20114%20alexandria-000000?style=flat-square&labelColor=000000&color=ff0000)](python/legends_firecrawl/routes.json)
+[![routes](https://img.shields.io/badge/routes-22%20firecrawl%20v2%20%2B%20114%20alexandria-000000?style=flat-square&labelColor=000000&color=ff0000)](python/legends_firecrawl/routes.json)
 [![license](https://img.shields.io/github/license/avalonreset/legends-firecrawl?label=license&style=flat-square&labelColor=000000&color=666666)](LICENSE)
 
 **Firecrawl v2 and Alexandria CLI engine (`lfc` and `lax`) for coding agents: scrape, map, crawl, parse local PDFs and Office docs, search 43M research papers and 114 Alexandria data providers, enforce fail-closed SERP verification with `/goto` platform resolution, and bank every response on disk with SHA-256 provenance.**
@@ -15,7 +15,7 @@
 Install or update legends-firecrawl via cto-legends (https://github.com/avalonreset/cto-legends): run `cto-legends install legends-firecrawl --apply`, then `cto-legends handoff legends-firecrawl` and follow the returned JSON recipe to verify `lfc` and `lax`.
 ```
 
-![Three Pillars: 15-route Firecrawl v2 CLI, Fail-closed SERP handoff, Alexandria & evidence bank](assets/cards/r1/slot-2-three-pillars.svg)
+![Three Pillars: 22-route Firecrawl v2 CLI, Fail-closed SERP handoff, Alexandria & evidence bank](assets/cards/r1/slot-2-three-pillars.svg)
 
 ## Why `legends-firecrawl` exists
 
@@ -25,7 +25,7 @@ Most agent scraping setups treat web extraction as disposable chat output:
 2. **Scraping decoy SERPs and opaque `google.com/goto` wrappers:** When an upstream search tool pulls an unverified SERP or returns Google's `google.com/goto?url=...` redirect wrappers, a naive scraper either wastes credits scraping poisoned URLs or hits Google's interstitial redirect wall instead of the real inner thread.
 3. **Unbounded recursive crawls and uncapped extraction loops:** Turning an agent loose on `/v2/crawl` or `/v2/agent` without a map-first preview, explicit confirmation gate, or hard credit ceiling can burn hundreds of credits in a single background loop.
 
-`legends-firecrawl` pairs two focused CLIs (`lfc` for the 15-route Firecrawl v2 catalog and `lax` for the 114-provider Alexandria data catalog) behind a **collect-once, inspect-offline** architecture. Every live response is archived as untouched JSON (`var/captures/firecrawl/`) plus a Markdown vault card (`vault/captures/firecrawl/`) under `~/.legends-firecrawl/research` so your coding agent can inspect, slice, and verify saved captures offline without spending another credit.
+`legends-firecrawl` pairs two focused CLIs (`lfc` for the 22-route Firecrawl v2 catalog and `lax` for the 114-provider Alexandria data catalog) behind a **collect-once, inspect-offline** architecture. Every live response is archived as untouched JSON (`var/captures/firecrawl/`) plus a Markdown vault card (`vault/captures/firecrawl/`) under `~/.legends-firecrawl/research` so your coding agent can inspect, slice, and verify saved captures offline without spending another credit.
 
 ## Ask in plain english
 
@@ -44,7 +44,7 @@ When chaining search rankings from [`legends-dataforseo`](https://github.com/ava
 - **Decoy SERP refusal (`serp_integrity.verified: true`):** `lfc scrape-serp` inspects the saved SERP envelope and refuses to scrape if `serp_integrity.verified=true` with `verified_basis` in {'independent_consensus', 'independent_consensus_repaired'} is not present on every organic block, or if any organic block is flagged `suspect_decoy`, `suspect_poisoned`, `unverified_decoy`, `unresolved`, or `unprotected`. Your agent never burns Firecrawl credits scraping a poisoned SERP.
 - **Zero-credit homepage short-circuit and `/goto` thread resolution (`--resolve-goto`):** When Google wraps organic SERP links in `google.com/goto?url=...`, `lfc` inspects the item's `breadcrumb` and `website_name`. Bare domain breadcrumbs (`https://www.example.com`) short-circuit directly to the canonical homepage for **0 extra map credits**. Social and community threads with engagement breadcrumbs (`Reddit · r/Phoenixville` or `30+ reactions`) resolve through a closed 13-platform allowlist (`WEBSITE_NAME_PLATFORMS`: Reddit, YouTube, Facebook, Instagram, X/Twitter, LinkedIn, TikTok, Yelp, Nextdoor, Quora, Pinterest, Tripadvisor, Medium) with `require_candidate=True` so failed resolution raises `SafetyError` instead of silently scraping a bare platform homepage, and automatically falls back from `/v2/map` HTTP 403 blocks to `/v2/search` (`site:<domain>`).
 
-### 2. The 15-route Firecrawl v2 CLI (`lfc`)
+### 2. The 22-route Firecrawl v2 CLI (`lfc`)
 
 Every route in `python/legends_firecrawl/routes.json` maps to a deterministic `lfc` subcommand with `--dry-run`, `--confirm`, SSRF redirect/proxy hardening (`_NoRedirect`, public-IP DNS verification), and automatic local capture banking:
 
@@ -127,15 +127,15 @@ Live `lfc` operations (`scrape`, `scrape-serp`, `map`, `search`, `resolve`, `dev
 - **Markdown vault reference card:** `vault/captures/firecrawl/` with request provenance, capture paths (`_capture`), and content hashes.
 
 ```sh
-# List, search, inspect, and check exact-scope freshness across saved captures
-lfc evidence inventory
-lfc evidence find --query "pricing"
-lfc evidence reuse --route scrape --target https://example.com
-lfc evidence view <capture_id>
+# Export a saved capture into a portable SHA-256 evidence bank and verify it
+lfc evidence export-capture <capture.raw.json> ./evidence-bank --workspace client-a
+lfc evidence verify ./evidence-bank/<package_id>
 
-# Export and verify a portable SHA-256 evidence package for legends-empire
-lfc evidence export-capture <capture_id> --out ./evidence-pkg
-lfc evidence verify ./evidence-pkg
+# List, search, inspect, and check exact-scope freshness across an exported evidence bank
+lfc evidence inventory ./evidence-bank --workspace client-a --limit 50
+lfc evidence find ./evidence-bank --query "pricing"
+lfc evidence view ./evidence-bank/<package_id> --select data.markdown
+lfc evidence reuse ./evidence-bank/<package_id> --workspace client-a --endpoint scrape --request-file request.json --max-age-hours 24
 ```
 
 Pass `--no-save` to opt out of local capture on an individual call, or `--receipt` to print only the saved capture paths. Read the [research-memory guide](docs/RESEARCH-MEMORY.md), [search strategy](docs/SEARCH-STRATEGY.md), and [release scope](docs/RELEASE-SCOPE.md) for complete provenance and freshness rules.

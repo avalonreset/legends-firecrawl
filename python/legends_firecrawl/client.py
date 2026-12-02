@@ -665,7 +665,7 @@ class FirecrawlClient:
             "requires_confirm": False,
             "charged": False,
             "method": "GET",
-            "path": endpoints[0],
+            "path": endpoints[0] if len(endpoints) == 1 else None,
             "endpoints": endpoints,
             "by_api_key": bool(by_api_key),
             "estimated_credits": 0,

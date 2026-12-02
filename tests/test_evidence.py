@@ -73,3 +73,18 @@ def test_cli_reuse_ineligible_exit_two(tmp_path,capsys):
     p=bank(tmp_path);request=tmp_path/'request.json';request.write_text('{"url":"https://example.com"}')
     assert e.main(['reuse',str(p),'--workspace','wrong','--endpoint','scrape','--request-file',str(request),'--max-age-hours','24'])==2
     assert not json.loads(capsys.readouterr().out)['eligible']
+
+def test_evidence_cli_prog_name_in_usage(capsys):
+    with pytest.raises(SystemExit) as help_exc:
+        e.main(['--help'])
+    assert help_exc.value.code == 0
+    help_out = capsys.readouterr().out
+    assert 'usage: lfc evidence' in help_out
+    assert '__main__.py' not in help_out
+
+    with pytest.raises(SystemExit) as err_exc:
+        e.main(['inventory'])
+    assert err_exc.value.code == 2
+    err_out = capsys.readouterr().err
+    assert 'usage: lfc evidence inventory' in err_out
+    assert '__main__.py' not in err_out

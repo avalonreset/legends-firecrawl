@@ -3,8 +3,8 @@
 - Evals: 12
 - Trials: 36
 - Pass rate: 100%
-- Behavioral mean: 125.205 ms
-- Behavioral standard deviation: 7.627 ms
+- Behavioral mean: 214.02 ms
+- Behavioral standard deviation: 41.639 ms
 - Baseline: not run; deterministic contract evaluation only
 
 ## Thresholds

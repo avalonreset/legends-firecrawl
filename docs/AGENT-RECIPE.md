@@ -22,7 +22,7 @@ lfc doctor
 | Command | Purpose |
 | --- | --- |
 | `lfc version` / `python -m legends_firecrawl version` | Print module version and minimum/recommended vendor CLI versions |
-| `lfc doctor [--offline]` | Check module layout, Python version, `firecrawl-cli>=1.23.3` (recommended `1.30.0`), and `FIRECRAWL_API_KEY` |
+| `lfc doctor [--offline\|--live]` | Check module layout, Python version, `firecrawl-cli>=1.23.3` (recommended `1.30.0`), and `FIRECRAWL_API_KEY` |
 | `lfc routes` / `lfc route <operation>` | List supported operations and default scope bounds |
 | `lfc estimate <operation> [--limit <n>] [--formats <csv>]` | Offline scope and page ceiling estimate |
 | `lfc credits` / `lfc cost` | Check live account credit usage or local usage ledger summary |

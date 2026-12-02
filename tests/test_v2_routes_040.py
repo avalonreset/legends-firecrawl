@@ -332,11 +332,20 @@ def test_team_usage_telemetry_routes_and_cli_capture(monkeypatch: pytest.MonkeyP
     p_all = json.loads(dry_all.stdout)
     assert p_all["operation"] == "team-usage"
     assert p_all["charged"] is False
+    assert p_all["path"] is None
     assert p_all["endpoints"] == ["/v2/team/credit-usage/historical", "/v2/team/queue-status"]
 
     dry_hist = run_cli("team-usage", "--view", "historical", "--by-api-key", "--dry-run")
     assert dry_hist.returncode == 0
-    assert json.loads(dry_hist.stdout)["endpoints"] == ["/v2/team/credit-usage/historical?byApiKey=true"]
+    p_hist = json.loads(dry_hist.stdout)
+    assert p_hist["path"] == "/v2/team/credit-usage/historical?byApiKey=true"
+    assert p_hist["endpoints"] == ["/v2/team/credit-usage/historical?byApiKey=true"]
+
+    dry_queue = run_cli("team-usage", "--view", "queue-status", "--dry-run")
+    assert dry_queue.returncode == 0
+    p_queue = json.loads(dry_queue.stdout)
+    assert p_queue["path"] == "/v2/team/queue-status"
+    assert p_queue["endpoints"] == ["/v2/team/queue-status"]
 
     instance = runtime(tmp_path, monkeypatch)
     seen: list[str] = []

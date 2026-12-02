@@ -224,3 +224,47 @@ def test_doctor_vendor_cli_minimum_version_floor(monkeypatch):
         vc = next(x for x in report["checks"] if x["name"] == "official-firecrawl-cli")
         assert vc["status"] == "fail"
         assert vc["detail"]["meets_floor"] is False
+
+
+def test_doctor_live_flag_and_offline_mutual_exclusion(monkeypatch, capsys):
+    from legends_firecrawl import cli
+
+    calls = 0
+
+    class StubDoctorClient:
+        def __init__(self, **kw):
+            pass
+
+        def credit_usage(self):
+            nonlocal calls
+            calls += 1
+            return {"success": True, "data": {"remainingCredits": 250}}
+
+    monkeypatch.setattr(cli, "_vendor_cli_version", lambda: ("firecrawl", cli.EXPECTED_VENDOR_CLI))
+    monkeypatch.setattr(cli, "credential_status", lambda: {"present": True, "source": "test", "length": 10})
+    monkeypatch.setattr(cli, "FirecrawlClient", StubDoctorClient)
+
+    assert cli.main(["doctor", "--live"]) == 0
+    out_live = json.loads(capsys.readouterr().out)
+    assert out_live["ready"] is True
+    assert out_live["mode"] == "live"
+    assert out_live["live"]["status"] == "pass"
+    assert calls == 1
+
+    # Mutual exclusion with --offline exits 2 before running any check.
+    for argv in (["doctor", "--offline", "--live"], ["doctor", "--live", "--offline"]):
+        res = run_cli(*argv)
+        assert res.returncode == 2
+        assert "not allowed with argument" in res.stderr
+
+
+def test_readme_route_count_and_evidence_examples_match_cli():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    routes = json.loads((ROOT / "python" / "legends_firecrawl" / "routes.json").read_text(encoding="utf-8"))
+    route_count = len(routes["routes"])
+    assert f"{route_count}-route Firecrawl v2 CLI" in readme
+    assert f"routes-{route_count}%20firecrawl%20v2" in readme
+    assert "15-route" not in readme
+    assert "15%20firecrawl%20v2" not in readme
+    assert "lfc evidence inventory ./evidence-bank" in readme
+    assert "Agent setup (via `cto-legends`)" in readme
