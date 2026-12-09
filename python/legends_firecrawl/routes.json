@@ -1,6 +1,6 @@
 {
   "schema": "legends-firecrawl-routes/v1",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "vendor_cli": "firecrawl-cli>=1.23.3",
   "vendor_cli_min": "1.23.3",
   "vendor_cli_recommended": "1.30.0",
@@ -112,6 +112,51 @@
       "default_scope": {
         "limit": 5,
         "scrape_results": false
+      },
+      "filters": {
+        "include_domains": {
+          "param": "includeDomains",
+          "cli": "--include-domains",
+          "exclusive_with": "exclude_domains",
+          "max": 50
+        },
+        "exclude_domains": {
+          "param": "excludeDomains",
+          "cli": "--exclude-domains",
+          "exclusive_with": "include_domains",
+          "max": 50
+        },
+        "tbs": {
+          "param": "tbs",
+          "cli": "--tbs",
+          "examples": [
+            "qdr:h",
+            "qdr:d",
+            "qdr:w",
+            "qdr:m",
+            "qdr:y",
+            "cdr:1,cd_min:MM/DD/YYYY,cd_max:MM/DD/YYYY"
+          ]
+        },
+        "categories": {
+          "param": "categories",
+          "cli": "--categories",
+          "allowed": [
+            "research",
+            "pdf",
+            "developer",
+            "gov"
+          ],
+          "rewritten": {
+            "github": "developer"
+          },
+          "note": "Upstream rejects github with HTTP 400; gov cannot be combined with other categories."
+        },
+        "highlights": {
+          "param": "highlights",
+          "cli": "--highlights / --no-highlights",
+          "default": "upstream default (not sent)"
+        }
       }
     },
     {
@@ -376,5 +421,22 @@
         "refund_credits": 1
       }
     }
-  ]
+  ],
+  "engines": {
+    "cloud": {
+      "root": "https://api.firecrawl.dev",
+      "override": "FIRECRAWL_API_URL (HTTPS, public host, requires --allow-custom-api-url)"
+    },
+    "local": {
+      "flag": "--local-engine http://127.0.0.1:<port>",
+      "hosts": [
+        "127.0.0.0/8",
+        "[::1]"
+      ],
+      "env_inherited": false,
+      "cloud_key_forwarded": false,
+      "optional_key_env": "FIRECRAWL_LOCAL_API_KEY",
+      "note": "Firecrawl Local (open source). Target URLs still pass the public-web guard; spend gates (--confirm, caps) still apply."
+    }
+  }
 }

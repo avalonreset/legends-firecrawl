@@ -31,7 +31,7 @@ lfc doctor
 | `lfc batch-scrape start (--urls u1,u2 \| --urls-file file) [--max-urls 25] [--formats markdown] [--confirm] [--dry-run]` | Start a spend-capped multi-URL batch scrape via `POST /v2/batch/scrape` (hard ceiling 100 URLs; `--confirm` required) |
 | `lfc batch-scrape <status\|cancel\|errors> <job_id> [--confirm] [--dry-run]` | Check (`GET /v2/batch/scrape/{id}`), cancel (`DELETE /v2/batch/scrape/{id}`, `--confirm` required), or inspect errors (`GET /v2/batch/scrape/{id}/errors`) |
 | `lfc map <url> [--limit 100] [--search <terms>]` | Discover URLs on a target domain |
-| `lfc search "<query>" [--limit 5] [--scrape-results]` | Bounded web search via official Firecrawl API |
+| `lfc search "<query>" [--limit 5] [--scrape-results] [--include-domains a.com,b.com \| --exclude-domains c.com] [--tbs qdr:d] [--categories research,pdf,developer\|gov] [--highlights \| --no-highlights]` | Bounded web search via official Firecrawl API (`POST /v2/search`, about 2 credits per 10 results; `--scrape-results` adds scrape credits per result). Scope to a site set with `--include-domains` (or drop sites with `--exclude-domains`; the two are mutually exclusive, max 50 hostnames), filter by recency with `--tbs` (`qdr:h/d/w/m/y` or a `cdr:1,cd_min:...,cd_max:...` range), and narrow source types with `--categories` (`gov` stands alone). The removed upstream `github` category returns HTTP 400, so the Kit rewrites it to `developer` with a warning; use `--include-domains github.com` for plain web results from github.com. `--no-highlights` keeps original snippets in `description` instead of query excerpts. |
 | `lfc developer "<query>" [--limit 10] [--scrape] [--confirm] [--dry-run]` | Search Firecrawl's coding-agent index (`GET /v2/search/developer`: GitHub issues, merged PRs, READMEs, curated docs) |
 | `lfc research "<query>" [--limit 10] [--mode papers\|inspect\|related\|read] [--scrape] [--confirm] [--dry-run]` | Search Firecrawl's ~43M scientific paper abstract index (`GET /v2/search/research/papers`, arXiv, PubMed, bioRxiv, medRxiv). Legacy `--mode github` is deprecated because `/v2/search/research/github` was removed upstream and transparently redirects to `GET /v2/search/developer` with a deprecation warning. |
 | `lfc gov "<query>" [--limit 10] [--jurisdiction us-ca] [--court scotus] [--court-type ...] [--cites ...] [--domain irs.gov] [--sources gov,web] [--method get\|post] [--scrape] [--confirm] [--dry-run]` | Search Firecrawl's Government Index (`GET`/`POST /v2/search/gov`) across federal, state, and local legal and regulatory sources |
@@ -53,6 +53,13 @@ lfc doctor
 | `lax query <provider> <capability> [--options JSON] [--confirm]` | Preview (default) or submit (`--confirm`) an official Alexandria query |
 | `lax captures [--legacy]` | List local Alexandria response captures |
 | `lfc evidence export\|export-capture\|inventory\|find\|verify\|view\|reuse ...` | Portable offline evidence bank operations |
+| `lfc --local-engine http://127.0.0.1:<port> <route> ...` | Run HTTP routes against a Firecrawl Local engine (open source, $0 provider credits). Loopback IP literals only (`127.0.0.0/8` or `[::1]`, explicit port); never read from `FIRECRAWL_API_URL` or any environment variable; the cloud `FIRECRAWL_API_KEY` is never sent (optional `FIRECRAWL_LOCAL_API_KEY` is). Target URLs still pass the public-web guard, and `--confirm` / caps still apply. Not forwarded to `lfc vendor`; mutually exclusive with `--allow-custom-api-url`. |
+
+### Upstream surfaces reachable outside this Kit
+
+- **Ultra Search answers (`answer` field)**: hosted Firecrawl MCP only, authenticated sessions only (off for keyless and zero-data-retention). Provider surcharges are billed on top of base search credits only when an answer is found, up to +20 per person or company lookup and +10 per jobs lookup. The usage ledger counts `answer.credits.provider + uncertain + pending` on top of `creditsUsed` (an upper bound) and records it as `credits_answer_surcharge`. To avoid surcharges, use `lfc search` over REST or keyless MCP.
+- **People/company search and enrich, jobs search, shopping search**: reachable through the hosted MCP or Universal Scrape with an Alexandria provider. For batch person or company enrichment, prefer your own enrichment provider; the hosted lookup is billed per hit and can mis-bind domains.
+- **Search monitors (`lfc monitor`)**: bill per check and run on the vendor's scheduler. When you already run your own scheduler, prefer scheduling `lfc search` yourself and use `monitor` only when a vendor-side judged diff (`--goal`) is worth the per-check credits. Monitor webhooks now deliver an array-wrapped `data` payload with `judgment` and `diff`; the Kit creates monitors but does not consume webhooks.
 
 ## 3. Spend Gates and Credential Discipline
 
@@ -66,4 +73,4 @@ lfc doctor
 - **No parent-process tree walking**: never enumerate parent processes or inspect system process trees.
 - **No browser profile or OS credential harvesting**: read credentials strictly from `FIRECRAWL_API_KEY` or an explicit `FIRECRAWL_API_KEY_FILE` path, never from local browser profile databases or OS DPAPI stores.
 - **Symlink refusal**: refuse symlink paths (`Path.is_symlink()`) on file inputs, key files, and evidence packages.
-- **Network allowlist**: outbound HTTPS requests are restricted to `https://api.firecrawl.dev` (or explicit HTTPS `FIRECRAWL_API_URL`) and target public HTTP(S) URLs.
+- **Network allowlist**: outbound HTTPS requests are restricted to `https://api.firecrawl.dev` (or explicit HTTPS `FIRECRAWL_API_URL` with `--allow-custom-api-url`) and target public HTTP(S) URLs. The only non-public API root is an explicit `--local-engine` loopback IP literal, which never carries the cloud API key.

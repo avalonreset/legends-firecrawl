@@ -62,6 +62,12 @@ SEARCH_FEEDBACK_OPT_OUT_ENVS = ("FIRECRAWL_NO_SEARCH_FEEDBACK", "FIRECRAWL_DISAB
 RESEARCH_MODES = frozenset({"papers", "inspect", "related", "read"})
 RESEARCH_DEPRECATED_MODES = {"github": "developer"}
 RESEARCH_RELATION_MODES = frozenset({"similar", "citers", "references"})
+SEARCH_CATEGORIES = frozenset({"research", "pdf", "developer", "gov"})
+SEARCH_DEPRECATED_CATEGORIES = {"github": "developer"}
+MAX_SEARCH_DOMAINS = 50
+SEARCH_DOMAIN_PATTERN = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$")
+SEARCH_TBS_PATTERN = re.compile(r"^[A-Za-z0-9_:,./-]{1,128}$")
+LOCAL_ENGINE_KEY_ENV = "FIRECRAWL_LOCAL_API_KEY"
 MAX_BATCH_SCRAPE_URLS = 100
 DEFAULT_BATCH_SCRAPE_MAX_URLS = 25
 MAX_BATCH_SCRAPE_CONCURRENCY = 20
@@ -262,7 +268,11 @@ def api_root(*, allow_custom: bool = False) -> str:
         raise SafetyError("FIRECRAWL_API_URL must be an HTTPS API root without embedded credentials.")
     parsed = _parse_url_strict(root, label="FIRECRAWL_API_URL")
     if parsed.scheme != "https" or not parsed.hostname or parsed.params or parsed.query or parsed.fragment:
-        raise SafetyError("FIRECRAWL_API_URL must be an HTTPS API root without embedded credentials, params, query, or fragment.")
+        raise SafetyError(
+            "FIRECRAWL_API_URL must be an HTTPS API root without embedded credentials, params, query, or fragment. "
+            "For a Firecrawl Local engine on loopback, pass --local-engine http://127.0.0.1:<port> instead "
+            "(FIRECRAWL_API_URL is never used for loopback engines)."
+        )
     ascii_host = parsed.hostname.lower().rstrip(".")
     custom_allowed = allow_custom or os.environ.get("FIRECRAWL_ALLOW_CUSTOM_API_URL") == "1"
     if ascii_host not in ALLOWED_API_HOSTS:
@@ -273,6 +283,57 @@ def api_root(*, allow_custom: bool = False) -> str:
             )
         validate_public_url(root)
     return root
+
+
+def local_engine_root(value: str) -> str:
+    """Validate an explicit Firecrawl Local engine root (loopback IP literal only).
+
+    This is a separate path from ``api_root``: it is only reached through an explicit
+    ``--local-engine`` flag or ``FirecrawlClient(local_engine=...)`` argument and is never
+    read from ``FIRECRAWL_API_URL`` or any other environment variable. Only literal
+    loopback addresses (``127.0.0.0/8`` or ``[::1]``) with an explicit port are accepted,
+    so no DNS lookup or rebinding can redirect it, and the public-host guard on every
+    scrape/crawl target URL still applies.
+    """
+    raw = (value or "").strip()
+    if not raw:
+        raise SafetyError("--local-engine requires a loopback URL such as http://127.0.0.1:3002.")
+    raw = raw.rstrip("/")
+    parsed = _parse_url_strict(raw, label="--local-engine")
+    if parsed.scheme not in {"http", "https"}:
+        raise SafetyError("--local-engine must use http:// or https://.")
+    if parsed.params or parsed.query or parsed.fragment or parsed.path not in {"", "/"}:
+        raise SafetyError("--local-engine must be a bare loopback root (no path, params, query, or fragment).")
+    host = (parsed.hostname or "").strip()
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        raise SafetyError(
+            "--local-engine host must be a literal loopback IP (127.0.0.1 or [::1]); "
+            "hostnames such as localhost are refused so DNS cannot redirect the engine."
+        ) from None
+    mapped = getattr(address, "ipv4_mapped", None)
+    if getattr(address, "scope_id", None):
+        raise SafetyError("--local-engine must not include an IPv6 zone/scope id.")
+    if not address.is_loopback or mapped is not None:
+        raise SafetyError("--local-engine is loopback-only (127.0.0.0/8 or [::1]).")
+    if parsed.port is None or not 1 <= parsed.port <= 65535:
+        raise SafetyError("--local-engine requires an explicit port, for example http://127.0.0.1:3002.")
+    netloc = f"[{address.compressed}]:{parsed.port}" if address.version == 6 else f"{address.compressed}:{parsed.port}"
+    return f"{parsed.scheme}://{netloc}"
+
+
+def load_local_engine_credentials() -> Credentials:
+    """Credentials for a Firecrawl Local engine.
+
+    The cloud ``FIRECRAWL_API_KEY`` is never sent to a local engine (any local process could
+    be listening on the port). An optional ``FIRECRAWL_LOCAL_API_KEY`` is used when the local
+    engine is configured with ``USE_DB_AUTHENTICATION``; otherwise no Authorization header is sent.
+    """
+    value = os.environ.get(LOCAL_ENGINE_KEY_ENV)
+    if value and value.strip():
+        return Credentials(_clean_api_key(value, LOCAL_ENGINE_KEY_ENV), "local-engine-env")
+    return Credentials("", "local-engine-none")
 
 
 def validate_public_url(value: str, *, resolve_dns: bool = True) -> str:
@@ -360,6 +421,36 @@ def ledger_path() -> Path:
     return state_root / "Legends" / "Firecrawl" / "usage-ledger.jsonl"
 
 
+def _credit_number(value: Any) -> float | int | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
+        return value
+    return None
+
+
+def _answer_credit_breakdown(response: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the Ultra Search ``answer.credits`` block (top-level or under ``data``), if any."""
+    candidates: list[Any] = [response.get("answer")]
+    data = response.get("data")
+    if isinstance(data, dict):
+        candidates.append(data.get("answer"))
+    for answer in candidates:
+        if isinstance(answer, dict) and isinstance(answer.get("credits"), dict):
+            return answer["credits"]
+    return None
+
+
+def _answer_surcharge(response: dict[str, Any]) -> float | int | None:
+    """Provider surcharge billed on top of base search credits (upper bound: provider + uncertain + pending)."""
+    credits = _answer_credit_breakdown(response)
+    if credits is None:
+        return None
+    parts = [_credit_number(credits.get(key)) for key in ("provider", "uncertain", "pending")]
+    present = [part for part in parts if part is not None]
+    if not present:
+        return None
+    return sum(present)
+
+
 def _extract_credit_signal(response: dict[str, Any]) -> float | int | None:
     credit_keys = ("creditsUsed", "credits_used", "costCredits", "cost_credits", "creditsCost", "credits_cost")
     containers: list[Any] = [response, response.get("metadata")]
@@ -367,14 +458,24 @@ def _extract_credit_signal(response: dict[str, Any]) -> float | int | None:
     if isinstance(data, dict):
         containers.append(data)
         containers.append(data.get("metadata"))
+    base: float | int | None = None
     for container in containers:
         if not isinstance(container, dict):
             continue
         for key in credit_keys:
-            value = container.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
-                return value
-    return None
+            value = _credit_number(container.get(key))
+            if value is not None:
+                base = value
+                break
+        if base is not None:
+            break
+    breakdown = _answer_credit_breakdown(response)
+    if base is None and breakdown is not None:
+        base = _credit_number(breakdown.get("search"))
+    surcharge = _answer_surcharge(response)
+    if surcharge is None:
+        return base
+    return (base or 0) + surcharge
 
 
 def _normalize_ledger_route(route: str) -> str:
@@ -404,6 +505,7 @@ def _append_ledger(
     *,
     consumer: str,
     requested_scope: dict[str, Any] | None = None,
+    engine: str = "cloud",
 ) -> None:
     target = _safe_local_path(ledger_path())
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -415,6 +517,11 @@ def _append_ledger(
         "credits_reported": _extract_credit_signal(response),
         "requested_scope": requested_scope or {},
     }
+    surcharge = _answer_surcharge(response)
+    if surcharge is not None:
+        row["credits_answer_surcharge"] = surcharge
+    if engine != "cloud":
+        row["engine"] = engine
     with target.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n")
 
@@ -543,6 +650,100 @@ def _error_detail(raw: bytes) -> str:
     return "request rejected"
 
 
+def _normalize_search_domains(values: list[str] | None, label: str) -> list[str]:
+    if not values:
+        return []
+    if isinstance(values, str):
+        values = [values]
+    cleaned: list[str] = []
+    for raw in values:
+        if not isinstance(raw, str):
+            raise SafetyError(f"{label} entries must be hostnames")
+        host = _UNICODE_DOTS_RE.sub(".", raw.strip()).lower().rstrip(".")
+        if not host:
+            continue
+        if "://" in host or any(ch in host for ch in "/?#@:\\") or any(ord(ch) <= 32 or ord(ch) == 127 for ch in host):
+            raise SafetyError(f"{label} takes bare hostnames such as example.com, not URLs: {raw!r}")
+        if any(ord(ch) > 127 for ch in host):
+            try:
+                host = ".".join(lbl.encode("idna").decode("ascii") for lbl in host.split("."))
+            except UnicodeError:
+                raise SafetyError(f"{label} hostname is not a valid internationalized domain: {raw!r}") from None
+        if len(host) > 253 or not SEARCH_DOMAIN_PATTERN.fullmatch(host):
+            raise SafetyError(f"{label} hostname is invalid: {raw!r}")
+        if host not in cleaned:
+            cleaned.append(host)
+    if len(cleaned) > MAX_SEARCH_DOMAINS:
+        raise SafetyError(f"{label} accepts at most {MAX_SEARCH_DOMAINS} hostnames")
+    return cleaned
+
+
+def normalize_search_filters(
+    *,
+    include_domains: list[str] | None = None,
+    exclude_domains: list[str] | None = None,
+    tbs: str | None = None,
+    categories: list[str] | None = None,
+    highlights: bool | None = None,
+) -> dict[str, Any]:
+    """Validate optional /v2/search filters and return the camelCase payload fragment.
+
+    - ``includeDomains`` and ``excludeDomains`` are mutually exclusive upstream.
+    - ``categories`` accepts research/pdf/developer/gov; the removed ``github`` category
+      (upstream HTTP 400) is rewritten to ``developer`` with a DeprecationWarning, and ``gov``
+      cannot be combined with other categories.
+    - ``tbs`` is a time-based filter such as ``qdr:d`` / ``qdr:w`` or a ``cdr:1,cd_min:...`` range.
+    - ``highlights`` is only sent when explicitly set (``None`` keeps the upstream default).
+    """
+    fragment: dict[str, Any] = {}
+    include = _normalize_search_domains(include_domains, "include-domains")
+    exclude = _normalize_search_domains(exclude_domains, "exclude-domains")
+    if include and exclude:
+        raise SafetyError("include-domains and exclude-domains are mutually exclusive; pass only one.")
+    if include:
+        fragment["includeDomains"] = include
+    if exclude:
+        fragment["excludeDomains"] = exclude
+    if tbs is not None:
+        tbs_clean = tbs.strip()
+        if tbs_clean:
+            if not SEARCH_TBS_PATTERN.fullmatch(tbs_clean):
+                raise SafetyError("tbs must be a time filter such as qdr:h, qdr:d, qdr:w, qdr:m, qdr:y or cdr:1,cd_min:MM/DD/YYYY,cd_max:MM/DD/YYYY")
+            fragment["tbs"] = tbs_clean
+    if categories:
+        if isinstance(categories, str):
+            categories = [categories]
+        selected: list[str] = []
+        for raw in categories:
+            if not isinstance(raw, str):
+                raise SafetyError("categories entries must be strings")
+            name = raw.strip().lower()
+            if not name:
+                continue
+            if name in SEARCH_DEPRECATED_CATEGORIES:
+                replacement = SEARCH_DEPRECATED_CATEGORIES[name]
+                warnings.warn(
+                    f"search category '{name}' was removed upstream (HTTP 400); using '{replacement}' instead. "
+                    "Use --include-domains github.com to keep plain web results from github.com.",
+                    DeprecationWarning,
+                    stacklevel=3,
+                )
+                name = replacement
+            if name not in SEARCH_CATEGORIES:
+                raise SafetyError(f"search categories must be among: {', '.join(sorted(SEARCH_CATEGORIES))}")
+            if name not in selected:
+                selected.append(name)
+        if "gov" in selected and len(selected) > 1:
+            raise SafetyError("search category 'gov' cannot be combined with other categories.")
+        if selected:
+            fragment["categories"] = selected
+    if highlights is not None:
+        if not isinstance(highlights, bool):
+            raise SafetyError("highlights must be true or false")
+        fragment["highlights"] = highlights
+    return fragment
+
+
 class FirecrawlClient:
     """Bounded Firecrawl v2 API client."""
 
@@ -553,11 +754,27 @@ class FirecrawlClient:
         timeout: int = 90,
         consumer: str = "python",
         allow_custom_api_url: bool = False,
+        local_engine: str | None = None,
     ):
-        self.credentials = credentials or load_credentials()
+        if local_engine is not None and allow_custom_api_url:
+            raise SafetyError("--local-engine and --allow-custom-api-url are mutually exclusive.")
+        self.local_engine = local_engine_root(local_engine) if local_engine is not None else None
+        if self.local_engine is not None:
+            self.credentials = credentials or load_local_engine_credentials()
+        else:
+            self.credentials = credentials or load_credentials()
         self.timeout = timeout
         self.consumer = consumer
         self.allow_custom_api_url = allow_custom_api_url
+
+    @property
+    def engine(self) -> str:
+        return "local" if self.local_engine is not None else "cloud"
+
+    def _root(self) -> str:
+        if self.local_engine is not None:
+            return self.local_engine
+        return api_root(allow_custom=self.allow_custom_api_url)
 
     def request(
         self,
@@ -575,7 +792,13 @@ class FirecrawlClient:
         normalized = "/" + path.strip().lstrip("/")
         if any(ord(ch) <= 32 or ord(ch) == 127 for ch in normalized):
             raise SafetyError("API path contains whitespace or control characters.")
-        api_key = _clean_api_key(self.credentials.api_key, "FIRECRAWL_API_KEY")
+        if self.local_engine is not None and not (self.credentials.api_key or "").strip():
+            api_key = ""
+        else:
+            api_key = _clean_api_key(
+                self.credentials.api_key,
+                LOCAL_ENGINE_KEY_ENV if self.local_engine is not None else "FIRECRAWL_API_KEY",
+            )
         if raw_body is not None:
             body = raw_body
             resolved_ct = content_type or "application/octet-stream"
@@ -583,10 +806,11 @@ class FirecrawlClient:
             body = None if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
             resolved_ct = content_type or "application/json"
         headers = {
-            "Authorization": f"Bearer {api_key}",
             "Content-Type": resolved_ct,
             "User-Agent": f"legends-firecrawl/{__version__}",
         }
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         if extra_headers:
             for k, v in extra_headers.items():
                 if k.lower() not in {"authorization", "user-agent"}:
@@ -594,13 +818,13 @@ class FirecrawlClient:
                         raise SafetyError("HTTP header contains invalid control characters.")
                     headers[k] = v
         request = Request(
-            api_root(allow_custom=self.allow_custom_api_url) + normalized,
+            self._root() + normalized,
             data=body,
             method=method.upper(),
             headers=headers,
         )
         try:
-            with urlopen(request, timeout=self.timeout) as response:  # nosec B310 - fixed HTTPS root
+            with urlopen(request, timeout=self.timeout) as response:  # nosec B310 - fixed HTTPS root or explicit loopback engine
                 raw_bytes = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw_bytes) > MAX_RESPONSE_BYTES:
                 raise ApiError(f"Firecrawl response exceeds maximum size limit for {normalized}")
@@ -635,6 +859,7 @@ class FirecrawlClient:
                 result,
                 consumer=self.consumer,
                 requested_scope=requested_scope,
+                engine=self.engine,
             )
         return result
 
@@ -780,6 +1005,11 @@ class FirecrawlClient:
         country: str = "US",
         location: str | None = None,
         scrape_results: bool = False,
+        include_domains: list[str] | None = None,
+        exclude_domains: list[str] | None = None,
+        tbs: str | None = None,
+        categories: list[str] | None = None,
+        highlights: bool | None = None,
     ) -> dict[str, Any]:
         needle = query.strip()
         if not needle:
@@ -796,12 +1026,26 @@ class FirecrawlClient:
             payload["location"] = location
         if scrape_results:
             payload["scrapeOptions"] = {"formats": ["markdown"], "onlyMainContent": True}
+        filters = normalize_search_filters(
+            include_domains=include_domains,
+            exclude_domains=exclude_domains,
+            tbs=tbs,
+            categories=categories,
+            highlights=highlights,
+        )
+        payload.update(filters)
+        scope: dict[str, Any] = {"limit": limit, "scrape_results": scrape_results}
+        if filters:
+            scope["filters"] = {
+                key: (len(value) if key in {"includeDomains", "excludeDomains"} else value)
+                for key, value in filters.items()
+            }
         return self.request(
             "/v2/search",
             method="POST",
             payload=payload,
             log_usage=True,
-            requested_scope={"limit": limit, "scrape_results": scrape_results},
+            requested_scope=scope,
         )
 
     @staticmethod

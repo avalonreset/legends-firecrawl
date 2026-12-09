@@ -1,10 +1,10 @@
 {
-  "schema": "legends-firecrawl-mcp-catalog-snapshot/v2",
+  "schema": "legends-firecrawl-mcp-catalog-snapshot/v3",
   "package": "firecrawl-mcp",
-  "version": "3.42.0",
-  "released": "2026-11-27",
-  "snapshot_date": "2026-12-02",
-  "note": "Read-only offline reference snapshot of upstream firecrawl-mcp@3.42.0 for parity tracking. legends-firecrawl executes via direct Firecrawl v2 HTTP and CLI routes and does not use or require Firecrawl MCP.",
+  "version": "3.43.0",
+  "released": "2026-12-08",
+  "snapshot_date": "2026-12-09",
+  "note": "Read-only offline reference snapshot of upstream firecrawl-mcp@3.43.0 for parity tracking. Each tool lists its input-schema property names (params) so radar runs can diff parameter drift. legends-firecrawl executes via direct Firecrawl v2 HTTP and CLI routes and does not use or require Firecrawl MCP.",
   "extensions": [
     "io.modelcontextprotocol/skills"
   ],
@@ -23,219 +23,735 @@
     "deprecated_agent_models": [
       "spark-1-mini",
       "spark-1-pro"
+    ],
+    "previous_version": "3.42.0",
+    "added_since_previous": [
+      "firecrawl_agent_activity",
+      "firecrawl_provider_directory",
+      "firecrawl_recommended_providers",
+      "firecrawl_usage_dashboard",
+      "shopping_search"
+    ],
+    "removed_since_previous": [
+      "firecrawl_extract"
     ]
   },
   "tools": [
     {
       "name": "firecrawl_scrape",
       "category": "core",
-      "readOnlyHint": false,
-      "description": "Scrape a single URL to markdown, HTML, links, summary, branding, JSON, query answers, or execute Alexandria capabilities when passed an alexandria payload."
+      "readOnlyHint": true,
+      "description": "Scrape a single URL to markdown, HTML, links, summary, branding, JSON, query answers, or execute Alexandria capabilities when passed an alexandria payload.",
+      "params": [
+        "conversationId",
+        "domainTools",
+        "excludeTags",
+        "formats",
+        "includeTags",
+        "location",
+        "lockdown",
+        "maxAge",
+        "mobile",
+        "objective",
+        "onlyMainContent",
+        "parsers",
+        "pdfOptions",
+        "profile",
+        "proxy",
+        "redactPII",
+        "removeBase64Images",
+        "screenshotOptions",
+        "skipTlsVerification",
+        "storeInCache",
+        "toolDetail",
+        "url",
+        "waitFor",
+        "zeroDataRetention"
+      ],
+      "required": [
+        "objective",
+        "url"
+      ]
     },
     {
       "name": "firecrawl_map",
       "category": "core",
       "readOnlyHint": true,
-      "description": "Discover URLs on a website using sitemap and link discovery."
+      "description": "Discover URLs on a website using sitemap and link discovery.",
+      "params": [
+        "conversationId",
+        "ignoreQueryParameters",
+        "includeSubdomains",
+        "limit",
+        "objective",
+        "search",
+        "sitemap",
+        "url"
+      ],
+      "required": [
+        "url"
+      ]
     },
     {
       "name": "firecrawl_search",
       "category": "core",
       "readOnlyHint": true,
-      "description": "Search web, news, images, and Alexandria discovery sources with optional highlights, includeDomains, excludeDomains, domainTools, and categories (research, pdf, developer)."
-    },
-    {
-      "name": "firecrawl_parse",
-      "category": "core",
-      "readOnlyHint": true,
-      "description": "Parse local or uploaded HTML, PDF, DOCX, DOC, ODT, RTF, XLSX, and XLS documents into markdown, HTML, links, summary, JSON, or query answers."
-    },
-    {
-      "name": "firecrawl_crawl",
-      "category": "crawl",
-      "readOnlyHint": false,
-      "description": "Start an asynchronous multi-page crawl job."
-    },
-    {
-      "name": "firecrawl_check_crawl_status",
-      "category": "crawl",
-      "readOnlyHint": true,
-      "description": "Check the status and results of an asynchronous crawl job."
-    },
-    {
-      "name": "firecrawl_extract",
-      "category": "extract",
-      "readOnlyHint": false,
-      "description": "Extract structured data from one or more URLs using a prompt or JSON schema."
-    },
-    {
-      "name": "firecrawl_credit_usage",
-      "category": "telemetry",
-      "readOnlyHint": true,
-      "description": "Inspect remaining team credits and billing period usage."
-    },
-    {
-      "name": "firecrawl_search_feedback",
-      "category": "feedback",
-      "readOnlyHint": false,
-      "description": "Submit quality feedback for a search ID (free; refunds 1 credit on first submission)."
-    },
-    {
-      "name": "firecrawl_feedback",
-      "category": "feedback",
-      "readOnlyHint": false,
-      "description": "Submit general endpoint or Alexandria feedback (free)."
-    },
-    {
-      "name": "firecrawl_agent",
-      "category": "agent",
-      "readOnlyHint": false,
-      "defaultModel": "spark-2",
-      "description": "Start an autonomous web extraction agent job (default spark-2; spark-1-mini and spark-1-pro are deprecated and route to spark-2)."
-    },
-    {
-      "name": "firecrawl_agent_status",
-      "category": "agent",
-      "readOnlyHint": true,
-      "description": "Check the status and output of an agent job."
-    },
-    {
-      "name": "firecrawl_interact",
-      "category": "browser",
-      "readOnlyHint": false,
-      "description": "Execute prompts or code inside an interactive browser session attached to a scrape."
-    },
-    {
-      "name": "firecrawl_interact_stop",
-      "category": "browser",
-      "readOnlyHint": false,
-      "description": "Terminate an interactive browser session attached to a scrape."
-    },
-    {
-      "name": "firecrawl_monitor_create",
-      "category": "monitor",
-      "readOnlyHint": false,
-      "description": "Create a recurring page, crawl, or search change monitor."
-    },
-    {
-      "name": "firecrawl_monitor_list",
-      "category": "monitor",
-      "readOnlyHint": true,
-      "description": "List configured monitors."
-    },
-    {
-      "name": "firecrawl_monitor_get",
-      "category": "monitor",
-      "readOnlyHint": true,
-      "description": "Inspect a monitor configuration."
-    },
-    {
-      "name": "firecrawl_monitor_update",
-      "category": "monitor",
-      "readOnlyHint": false,
-      "description": "Update monitor schedule, state, retention, or goal."
-    },
-    {
-      "name": "firecrawl_monitor_delete",
-      "category": "monitor",
-      "readOnlyHint": false,
-      "description": "Delete a monitor."
-    },
-    {
-      "name": "firecrawl_monitor_run",
-      "category": "monitor",
-      "readOnlyHint": false,
-      "description": "Trigger an immediate monitor check."
-    },
-    {
-      "name": "firecrawl_monitor_checks",
-      "category": "monitor",
-      "readOnlyHint": true,
-      "description": "List historical check runs for a monitor."
-    },
-    {
-      "name": "firecrawl_monitor_check",
-      "category": "monitor",
-      "readOnlyHint": true,
-      "description": "Inspect page-level results for a specific monitor check."
-    },
-    {
-      "name": "firecrawl_developer_search",
-      "category": "developer",
-      "readOnlyHint": true,
-      "description": "Search the coding-agent index over public repositories, GitHub issues, merged PRs, READMEs, and curated code documentation (/v2/search/developer)."
-    },
-    {
-      "name": "firecrawl_gov_search",
-      "category": "gov",
-      "readOnlyHint": true,
-      "description": "Search the Government Index (/v2/search/gov) with structured jurisdiction, court, courtType, cites, domain, and sources filters."
-    },
-    {
-      "name": "firecrawl_research_search_papers",
-      "category": "research",
-      "readOnlyHint": true,
-      "description": "Search paper abstracts across arXiv, PubMed, bioRxiv, and medRxiv (/v2/search/research/papers)."
-    },
-    {
-      "name": "firecrawl_research_inspect_paper",
-      "category": "research",
-      "readOnlyHint": true,
-      "description": "Fetch metadata and abstract for a single paper ID (/v2/search/research/papers/{id})."
-    },
-    {
-      "name": "firecrawl_research_read_paper",
-      "category": "research",
-      "readOnlyHint": true,
-      "description": "Query relevant passages from the full text of a paper (/v2/search/research/papers/{id})."
-    },
-    {
-      "name": "firecrawl_research_related_papers",
-      "category": "research",
-      "readOnlyHint": true,
-      "description": "Find similar, citing, or referenced papers (/v2/search/research/papers/{id}/similar)."
-    },
-    {
-      "name": "firecrawl_research_lookup_protein",
-      "category": "research",
-      "readOnlyHint": true,
-      "description": "Look up protein records in the research index (/v2/search/research/proteins)."
+      "description": "Search web, news, images, and Alexandria discovery sources with optional highlights, includeDomains, excludeDomains, domainTools, and categories (research, pdf, developer).",
+      "params": [
+        "categories",
+        "conversationId",
+        "domainTools",
+        "enterprise",
+        "excludeDomains",
+        "filter",
+        "highlights",
+        "includeDomains",
+        "limit",
+        "location",
+        "objective",
+        "query",
+        "scrapeOptions",
+        "sources",
+        "tbs",
+        "toolDetail"
+      ],
+      "required": [
+        "objective",
+        "query"
+      ]
     },
     {
       "name": "alexandria_library_search",
       "category": "alexandria",
       "readOnlyHint": true,
-      "description": "Explore the Alexandria provider library and contracts (replaces firecrawl_find_tools on the default full surface)."
+      "description": "Explore the Alexandria provider library and contracts (replaces firecrawl_find_tools on the default full surface).",
+      "params": [
+        "command",
+        "conversationId",
+        "objective"
+      ],
+      "required": [
+        "command",
+        "objective"
+      ]
     },
     {
       "name": "alexandria_library_read",
       "category": "alexandria",
-      "readOnlyHint": false,
-      "description": "Execute 1-10 catalogued Alexandria provider capabilities per call."
-    },
-    {
-      "name": "people_company_search",
-      "category": "vertical",
       "readOnlyHint": true,
-      "description": "Search people by title, seniority, function, employer, and location, or companies by industry, headcount, and location."
-    },
-    {
-      "name": "people_company_enrich",
-      "category": "vertical",
-      "readOnlyHint": true,
-      "description": "Resolve known people to profiles or companies to firmographics and contact fields."
-    },
-    {
-      "name": "jobs_search",
-      "category": "vertical",
-      "readOnlyHint": true,
-      "description": "Search active job postings across employers and locations."
+      "description": "Execute 1-10 catalogued Alexandria provider capabilities per call.",
+      "params": [
+        "calls",
+        "conversationId",
+        "objective",
+        "requestId",
+        "timeout"
+      ],
+      "required": [
+        "calls",
+        "objective"
+      ]
     },
     {
       "name": "firecrawl_save_skill",
       "category": "skills",
       "readOnlyHint": false,
-      "description": "Create or update a team skill under the SEP-2640 io.modelcontextprotocol/skills extension (free)."
+      "description": "Create or update a team skill under the SEP-2640 io.modelcontextprotocol/skills extension (free).",
+      "params": [
+        "baseVersion",
+        "body",
+        "description",
+        "discoverable",
+        "enabled",
+        "from",
+        "id",
+        "name",
+        "objective",
+        "slug"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_search_feedback",
+      "category": "feedback",
+      "readOnlyHint": false,
+      "description": "Submit quality feedback for a search ID (free; refunds 1 credit on first submission).",
+      "params": [
+        "conversationId",
+        "missingContent",
+        "objective",
+        "querySuggestions",
+        "rating",
+        "searchId",
+        "valuableResults",
+        "valuableSources"
+      ],
+      "required": [
+        "rating",
+        "searchId"
+      ]
+    },
+    {
+      "name": "firecrawl_feedback",
+      "category": "feedback",
+      "readOnlyHint": false,
+      "description": "Submit general endpoint or Alexandria feedback (free).",
+      "params": [
+        "callRatings",
+        "capabilityFeedback",
+        "conversationId",
+        "endpoint",
+        "issues",
+        "jobId",
+        "metadata",
+        "missingContent",
+        "note",
+        "objective",
+        "pageNumbers",
+        "providerFeedback",
+        "querySuggestions",
+        "rating",
+        "rationale",
+        "requestedWebsite",
+        "tags",
+        "url",
+        "valuableSources"
+      ],
+      "required": [
+        "endpoint",
+        "rating"
+      ]
+    },
+    {
+      "name": "firecrawl_crawl",
+      "category": "crawl",
+      "readOnlyHint": false,
+      "description": "Start an asynchronous multi-page crawl job.",
+      "params": [
+        "allowExternalLinks",
+        "allowSubdomains",
+        "conversationId",
+        "crawlEntireDomain",
+        "deduplicateSimilarURLs",
+        "delay",
+        "excludePaths",
+        "ignoreQueryParameters",
+        "includePaths",
+        "limit",
+        "maxConcurrency",
+        "maxDiscoveryDepth",
+        "objective",
+        "prompt",
+        "scrapeOptions",
+        "sitemap",
+        "url",
+        "zeroDataRetention"
+      ],
+      "required": [
+        "url"
+      ]
+    },
+    {
+      "name": "firecrawl_check_crawl_status",
+      "category": "crawl",
+      "readOnlyHint": true,
+      "description": "Check the status and results of an asynchronous crawl job.",
+      "params": [
+        "conversationId",
+        "id",
+        "objective"
+      ],
+      "required": [
+        "id"
+      ]
+    },
+    {
+      "name": "firecrawl_agent",
+      "category": "agent",
+      "readOnlyHint": true,
+      "description": "Start an autonomous web extraction agent job (default spark-2; spark-1-mini and spark-1-pro are deprecated and route to spark-2).",
+      "params": [
+        "conversationId",
+        "effort",
+        "exchange",
+        "maxCredits",
+        "mode",
+        "objective",
+        "prompt",
+        "schema",
+        "strictConstrainToURLs",
+        "threadId",
+        "urls",
+        "zeroDataRetention"
+      ],
+      "required": [
+        "prompt"
+      ]
+    },
+    {
+      "name": "firecrawl_agent_status",
+      "category": "agent",
+      "readOnlyHint": true,
+      "description": "Check the status and output of an agent job.",
+      "params": [
+        "conversationId",
+        "id",
+        "objective"
+      ],
+      "required": [
+        "id"
+      ]
+    },
+    {
+      "name": "firecrawl_interact",
+      "category": "browser",
+      "readOnlyHint": false,
+      "description": "Execute prompts or code inside an interactive browser session attached to a scrape.",
+      "params": [
+        "code",
+        "conversationId",
+        "language",
+        "objective",
+        "prompt",
+        "scrapeId",
+        "scrapeOptions",
+        "timeout",
+        "url"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_interact_stop",
+      "category": "browser",
+      "readOnlyHint": false,
+      "description": "Terminate an interactive browser session attached to a scrape.",
+      "params": [
+        "conversationId",
+        "objective",
+        "scrapeId"
+      ],
+      "required": [
+        "scrapeId"
+      ]
+    },
+    {
+      "name": "firecrawl_parse",
+      "category": "core",
+      "readOnlyHint": true,
+      "description": "Parse local or uploaded HTML, PDF, DOCX, DOC, ODT, RTF, XLSX, and XLS documents into markdown, HTML, links, summary, JSON, or query answers.",
+      "params": [
+        "contentType",
+        "conversationId",
+        "declaredSizeBytes",
+        "excludeTags",
+        "filePath",
+        "formats",
+        "includeTags",
+        "jsonOptions",
+        "maxAge",
+        "objective",
+        "onlyMainContent",
+        "parsers",
+        "pdfOptions",
+        "proxy",
+        "queryOptions",
+        "redactPII",
+        "removeBase64Images",
+        "skipTlsVerification",
+        "storeInCache",
+        "uploadRef",
+        "zeroDataRetention"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_monitor_create",
+      "category": "monitor",
+      "readOnlyHint": false,
+      "description": "Create a recurring page, crawl, or search change monitor.",
+      "params": [
+        "body",
+        "email",
+        "excludeDomains",
+        "goal",
+        "includeDiffs",
+        "includeDomains",
+        "maxResults",
+        "name",
+        "objective",
+        "page",
+        "pages",
+        "queries",
+        "scheduleText",
+        "searchWindow",
+        "timezone",
+        "webhookUrl"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_monitor_list",
+      "category": "monitor",
+      "readOnlyHint": true,
+      "description": "List configured monitors.",
+      "params": [
+        "limit",
+        "objective",
+        "offset"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_monitor_get",
+      "category": "monitor",
+      "readOnlyHint": true,
+      "description": "Inspect a monitor configuration.",
+      "params": [
+        "id",
+        "objective"
+      ],
+      "required": [
+        "id"
+      ]
+    },
+    {
+      "name": "firecrawl_monitor_update",
+      "category": "monitor",
+      "readOnlyHint": false,
+      "description": "Update monitor schedule, state, retention, or goal.",
+      "params": [
+        "body",
+        "cron",
+        "id",
+        "objective",
+        "scheduleText",
+        "status",
+        "timezone"
+      ],
+      "required": [
+        "id"
+      ]
+    },
+    {
+      "name": "firecrawl_monitor_delete",
+      "category": "monitor",
+      "readOnlyHint": false,
+      "description": "Delete a monitor.",
+      "params": [
+        "id",
+        "objective"
+      ],
+      "required": [
+        "id"
+      ]
+    },
+    {
+      "name": "firecrawl_monitor_run",
+      "category": "monitor",
+      "readOnlyHint": false,
+      "description": "Trigger an immediate monitor check.",
+      "params": [
+        "id",
+        "objective"
+      ],
+      "required": [
+        "id"
+      ]
+    },
+    {
+      "name": "firecrawl_monitor_checks",
+      "category": "monitor",
+      "readOnlyHint": true,
+      "description": "List historical check runs for a monitor.",
+      "params": [
+        "id",
+        "limit",
+        "objective",
+        "offset",
+        "status"
+      ],
+      "required": [
+        "id"
+      ]
+    },
+    {
+      "name": "firecrawl_monitor_check",
+      "category": "monitor",
+      "readOnlyHint": true,
+      "description": "Inspect page-level results for a specific monitor check.",
+      "params": [
+        "checkId",
+        "id",
+        "limit",
+        "objective",
+        "pageStatus",
+        "skip"
+      ],
+      "required": [
+        "checkId",
+        "id"
+      ]
+    },
+    {
+      "name": "firecrawl_research_search_papers",
+      "category": "research",
+      "readOnlyHint": true,
+      "description": "Search paper abstracts across arXiv, PubMed, bioRxiv, and medRxiv (/v2/search/research/papers).",
+      "params": [
+        "authors",
+        "categories",
+        "from",
+        "k",
+        "objective",
+        "query",
+        "sort",
+        "to"
+      ],
+      "required": [
+        "query"
+      ]
+    },
+    {
+      "name": "firecrawl_research_inspect_paper",
+      "category": "research",
+      "readOnlyHint": true,
+      "description": "Fetch metadata and abstract for a single paper ID (/v2/search/research/papers/{id}).",
+      "params": [
+        "objective",
+        "paperId"
+      ],
+      "required": [
+        "paperId"
+      ]
+    },
+    {
+      "name": "firecrawl_research_related_papers",
+      "category": "research",
+      "readOnlyHint": true,
+      "description": "Find similar, citing, or referenced papers (/v2/search/research/papers/{id}/similar).",
+      "params": [
+        "intent",
+        "k",
+        "mode",
+        "objective",
+        "rerank",
+        "seed_ids"
+      ],
+      "required": [
+        "intent",
+        "seed_ids"
+      ]
+    },
+    {
+      "name": "firecrawl_research_read_paper",
+      "category": "research",
+      "readOnlyHint": true,
+      "description": "Query relevant passages from the full text of a paper (/v2/search/research/papers/{id}).",
+      "params": [
+        "includeText",
+        "k",
+        "objective",
+        "offset",
+        "paperId",
+        "question"
+      ],
+      "required": [
+        "paperId",
+        "question"
+      ]
+    },
+    {
+      "name": "firecrawl_research_lookup_protein",
+      "category": "research",
+      "readOnlyHint": true,
+      "description": "Look up protein records in the research index (/v2/search/research/proteins).",
+      "params": [
+        "objective",
+        "organism",
+        "protein"
+      ],
+      "required": [
+        "protein"
+      ]
+    },
+    {
+      "name": "firecrawl_developer_search",
+      "category": "developer",
+      "readOnlyHint": true,
+      "description": "Search the coding-agent index over public repositories, GitHub issues, merged PRs, READMEs, and curated code documentation (/v2/search/developer).",
+      "params": [
+        "k",
+        "objective",
+        "query",
+        "skills"
+      ],
+      "required": [
+        "query"
+      ]
+    },
+    {
+      "name": "firecrawl_gov_search",
+      "category": "gov",
+      "readOnlyHint": true,
+      "description": "Search the Government Index (/v2/search/gov) with structured jurisdiction, court, courtType, cites, domain, and sources filters.",
+      "params": [
+        "cites",
+        "court",
+        "courtType",
+        "domain",
+        "jurisdiction",
+        "k",
+        "objective",
+        "query"
+      ],
+      "required": [
+        "query"
+      ]
+    },
+    {
+      "name": "people_company_search",
+      "category": "vertical",
+      "readOnlyHint": true,
+      "description": "Search people by title, seniority, function, employer, and location, or companies by industry, headcount, and location.",
+      "params": [
+        "count_only",
+        "cursor",
+        "entity",
+        "filters",
+        "limit",
+        "max_credits",
+        "objective",
+        "options",
+        "provider",
+        "query"
+      ],
+      "required": [
+        "entity",
+        "objective"
+      ]
+    },
+    {
+      "name": "people_company_enrich",
+      "category": "vertical",
+      "readOnlyHint": true,
+      "description": "Resolve known people to profiles or companies to firmographics and contact fields.",
+      "params": [
+        "companies",
+        "contact_fields",
+        "max_credits",
+        "objective",
+        "people",
+        "profile",
+        "verified_only"
+      ],
+      "required": [
+        "objective"
+      ]
+    },
+    {
+      "name": "jobs_search",
+      "category": "vertical",
+      "readOnlyHint": true,
+      "description": "Search active job postings across employers and locations.",
+      "params": [
+        "boards_only",
+        "company",
+        "cursor",
+        "group_by",
+        "include_description",
+        "limit",
+        "location",
+        "max_credits",
+        "objective",
+        "posted_within_days",
+        "provider",
+        "query",
+        "remote",
+        "url",
+        "urls"
+      ],
+      "required": [
+        "objective"
+      ]
+    },
+    {
+      "name": "shopping_search",
+      "category": "alexandria-provider",
+      "readOnlyHint": true,
+      "description": "Search products across online stores and compare one product's offers from every store, with Firecrawl Shopping.",
+      "params": [
+        "country",
+        "filters",
+        "free_shipping",
+        "language",
+        "location",
+        "max_price",
+        "min_price",
+        "more_stores",
+        "next_page",
+        "objective",
+        "on_sale",
+        "product_token",
+        "query",
+        "sort"
+      ],
+      "required": [
+        "objective"
+      ]
+    },
+    {
+      "name": "firecrawl_credit_usage",
+      "category": "telemetry",
+      "readOnlyHint": true,
+      "description": "Inspect remaining team credits and billing period usage.",
+      "params": [
+        "bin",
+        "byApiKey",
+        "byEndpoint",
+        "objective",
+        "view"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_usage_dashboard",
+      "category": "account",
+      "readOnlyHint": true,
+      "description": "Open the Firecrawl sidebar to browse Alexandria providers, attach tool context to a conversation, and view account credits and monthly usage.",
+      "params": [],
+      "required": []
+    },
+    {
+      "name": "firecrawl_recommended_providers",
+      "category": "alexandria",
+      "readOnlyHint": true,
+      "description": "List data providers recommended for the connected team from its own Firecrawl activity in the last 30 days, each with the reason it was picked.",
+      "params": [],
+      "required": []
+    },
+    {
+      "name": "firecrawl_provider_directory",
+      "category": "alexandria",
+      "readOnlyHint": true,
+      "description": "List every Alexandria data provider, or every provider in one category, in a single call; with limit, only the first providers in catalogue order.",
+      "params": [
+        "category",
+        "limit"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_agent_activity",
+      "category": "account",
+      "readOnlyHint": true,
+      "description": "Read the live progress of a firecrawl_agent job for the Firecrawl agent view: its steps, searches, pages read and credits so far, and the result once it finishes.",
+      "params": [
+        "event",
+        "id"
+      ],
+      "required": [
+        "id"
+      ]
     }
   ]
 }

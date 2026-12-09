@@ -50,7 +50,7 @@ Every route in `python/legends_firecrawl/routes.json` maps to a deterministic `l
 
 | Surface | `lfc` Subcommands | What It Does |
 | :--- | :--- | :--- |
-| **Web Extraction & Discovery** | `scrape`, `batch-scrape`, `map`, `search`, `resolve`, `scrape-serp` | Clean Markdown/JSON extraction (`/v2/scrape`), spend-capped multi-URL batch scraping (`/v2/batch/scrape`), fast URL discovery (`/v2/map`), web search (`/v2/search`), breadcrumb-to-URL resolution (`resolve`), and fail-closed SERP batch scraping (`scrape-serp`). |
+| **Web Extraction & Discovery** | `scrape`, `batch-scrape`, `map`, `search`, `resolve`, `scrape-serp` | Clean Markdown/JSON extraction (`/v2/scrape`), spend-capped multi-URL batch scraping (`/v2/batch/scrape`), fast URL discovery (`/v2/map`), web search scoped by site set, recency, and source category (`/v2/search` with `--include-domains`/`--exclude-domains`, `--tbs`, `--categories`, `--no-highlights`), breadcrumb-to-URL resolution (`resolve`), and fail-closed SERP batch scraping (`scrape-serp`). |
 | **Bounded Site Crawling** | `crawl-preview`, `crawl`, `crawl-status`, `crawl-cancel`, `crawl-errors`, `crawl-active` | Offline scope preview or prompt parameter preview (`crawl-preview` / `/v2/crawl/params-preview`), depth- and page-bounded crawling (`/v2/crawl` with `--limit`, `--max-depth`, and mandatory `--confirm`), active crawl inspection, error diagnostics, and runaway crawl cancellation (`DELETE /v2/crawl/{id}`). |
 | **Local Document Parsing** | `parse` | Multipart local document upload (`/v2/parse`) converting local `PDF`, `DOCX`, `DOC`, `XLSX`, `XLS`, `ODT`, `RTF`, and `HTML` files into clean Markdown and structured links with symlink refusal. |
 | **Research, Dev & Government Index** | `research`, `developer`, `gov` | Search ~43M academic papers across arXiv, PubMed, bioRxiv, and medRxiv (`/v2/search/research/papers` plus `inspect`, `related`, `read` modes), query Firecrawl's curated developer documentation index (`/v2/search/developer`), and search the Government Index (`/v2/search/gov`). |
@@ -139,6 +139,23 @@ lfc evidence reuse ./evidence-bank/<package_id> --workspace client-a --endpoint 
 ```
 
 Pass `--no-save` to opt out of local capture on an individual call, or `--receipt` to print only the saved capture paths. Read the [research-memory guide](docs/RESEARCH-MEMORY.md), [search strategy](docs/SEARCH-STRATEGY.md), and [release scope](docs/RELEASE-SCOPE.md) for complete provenance and freshness rules.
+
+</details>
+
+<details>
+<summary><strong>Firecrawl Local engine on loopback (<code>--local-engine</code>)</strong></summary>
+
+Firecrawl Local is the open-source engine you run yourself, so scrapes and crawls cost no provider credits. Point any HTTP route at it explicitly:
+
+```sh
+lfc --local-engine http://127.0.0.1:3002 doctor --offline
+lfc --local-engine http://127.0.0.1:3002 scrape https://example.com
+```
+
+- Only literal loopback addresses (`127.0.0.0/8` or `[::1]`) with an explicit port are accepted. Hostnames such as `localhost` are refused so DNS cannot redirect the engine.
+- The flag is never read from `FIRECRAWL_API_URL` or any other environment variable, and it is mutually exclusive with `--allow-custom-api-url`.
+- Your cloud `FIRECRAWL_API_KEY` is never sent to a local engine. Set `FIRECRAWL_LOCAL_API_KEY` only if your engine has authentication turned on.
+- Target URLs still pass the same public-web guard, and every `--confirm`, `--dry-run`, and credit cap still applies.
 
 </details>
 

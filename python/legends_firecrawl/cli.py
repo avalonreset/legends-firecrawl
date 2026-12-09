@@ -21,6 +21,7 @@ from .client import (
     FirecrawlClient,
     GOV_COURT_TYPES,
     JOB_ID_PATTERN,
+    LOCAL_ENGINE_KEY_ENV,
     SCRAPE_ALLOWED_FORMATS,
     SafetyError,
     _clean_api_key,
@@ -29,6 +30,7 @@ from .client import (
     credential_status,
     estimate,
     load_routes,
+    local_engine_root,
     read_api_key_file,
     usage_summary,
 )
@@ -137,7 +139,9 @@ def _runtime_layout_check() -> dict[str, Any]:
     return {"name":"kit-root", "status":"pass" if valid else "fail", "detail":{"layout":"installed_python", "path":str(Path(__file__).parent), "recipes":"not_bundled_in_wheel", "runtime_data":"verified" if valid else "missing_or_invalid"}}
 
 
-def doctor(*, offline: bool = False, allow_custom_api_url: bool = False) -> tuple[dict[str, Any], int]:
+def doctor(
+    *, offline: bool = False, allow_custom_api_url: bool = False, local_engine: str | None = None
+) -> tuple[dict[str, Any], int]:
     executable, vendor_version = _vendor_cli_version()
     auth = credential_status()
     obs_semver = _parse_semver(vendor_version)
@@ -170,11 +174,37 @@ def doctor(*, offline: bool = False, allow_custom_api_url: bool = False) -> tupl
             "status": "pass" if meets_floor else "fail",
             "detail": vendor_detail,
         },
-        {"name": "api-key", "status": "pass" if auth["present"] else "fail", "detail": auth},
+        {
+            "name": "api-key",
+            "status": "pass" if auth["present"] else ("skipped" if local_engine is not None else "fail"),
+            "detail": auth if local_engine is None else {**auth, "note": "cloud key not used with --local-engine"},
+        },
         {"name": "mcp-runtime", "status": "pass", "detail": "not installed, not required, not checked"},
     ]
-    live: dict[str, Any] = {"status": "skipped", "reason": "offline requested" if offline else "auth unavailable"}
-    if not offline and auth["present"]:
+    live: dict[str, Any] = {
+        "status": "skipped",
+        "reason": (
+            "offline requested" if offline
+            else "local engine selected (cloud credit-usage not probed)" if local_engine is not None
+            else "auth unavailable"
+        ),
+    }
+    if local_engine is not None:
+        try:
+            engine_root = local_engine_root(local_engine)
+            checks.append({
+                "name": "local-engine",
+                "status": "pass",
+                "detail": {
+                    "root": engine_root,
+                    "cloud_key_forwarded": False,
+                    "local_key_present": bool(os.environ.get(LOCAL_ENGINE_KEY_ENV, "").strip()),
+                    "note": "Loopback-only engine. Live readiness is not probed by doctor; run a bounded scrape to verify.",
+                },
+            })
+        except SafetyError as exc:
+            checks.append({"name": "local-engine", "status": "fail", "detail": str(exc)})
+    if not offline and auth["present"] and local_engine is None:
         try:
             usage = FirecrawlClient(consumer="doctor", allow_custom_api_url=allow_custom_api_url).credit_usage()
             live = {"status": "pass", "credit_usage": usage}
@@ -324,6 +354,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow a custom HTTPS FIRECRAWL_API_URL outside api.firecrawl.dev",
     )
+    parser.add_argument(
+        "--local-engine",
+        metavar="URL",
+        help=(
+            "Send API calls to a Firecrawl Local engine on a literal loopback address "
+            "(for example http://127.0.0.1:3002). Never read from the environment; the cloud "
+            "FIRECRAWL_API_KEY is not sent (optional FIRECRAWL_LOCAL_API_KEY is)."
+        ),
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("version")
     doctor_parser = sub.add_parser("doctor")
@@ -392,6 +431,19 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--country", default="US")
     search.add_argument("--location")
     search.add_argument("--scrape-results", action="store_true")
+    search_domains = search.add_mutually_exclusive_group()
+    search_domains.add_argument("--include-domains", help="comma-separated hostnames to restrict results to")
+    search_domains.add_argument("--exclude-domains", help="comma-separated hostnames to leave out of results")
+    search.add_argument("--tbs", help="time filter, e.g. qdr:h, qdr:d, qdr:w, qdr:m, qdr:y or cdr:1,cd_min:MM/DD/YYYY,cd_max:MM/DD/YYYY")
+    search.add_argument(
+        "--categories",
+        help="comma-separated: research, pdf, developer, gov (gov stands alone; removed github is rewritten to developer)",
+    )
+    search_hl = search.add_mutually_exclusive_group()
+    search_hl.add_argument("--highlights", dest="highlights", action="store_const", const=True, default=None,
+                           help="request query-relevant excerpts in result descriptions")
+    search_hl.add_argument("--no-highlights", dest="highlights", action="store_const", const=False,
+                           help="keep original search snippets in result descriptions")
 
     resolve = sub.add_parser("resolve")
     resolve.add_argument("target", help="Target domain, URL, or SERP breadcrumb string")
@@ -743,7 +795,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         args = build_parser().parse_args(argv)
     allow_custom_url = bool(getattr(args, "allow_custom_api_url", False))
+    local_engine = getattr(args, "local_engine", None)
     try:
+        if local_engine is not None:
+            if allow_custom_url:
+                raise SafetyError("--local-engine and --allow-custom-api-url are mutually exclusive.")
+            if args.command == "vendor":
+                raise SafetyError("--local-engine applies to lfc HTTP routes only; it is not forwarded to the vendor CLI.")
+            local_engine_root(local_engine)
         if args.command == "evidence":
             from .evidence import main as evidence_main
             return evidence_main(args.args)
@@ -758,7 +817,7 @@ def main(argv: list[str] | None = None) -> int:
             })
             return 0
         if args.command == "doctor":
-            result, code = doctor(offline=args.offline, allow_custom_api_url=allow_custom_url)
+            result, code = doctor(offline=args.offline, allow_custom_api_url=allow_custom_url, local_engine=local_engine)
             emit(result)
             return code
         if args.command == "routes":
@@ -1140,7 +1199,7 @@ def main(argv: list[str] | None = None) -> int:
                 capture_failed = True
                 emit({"success": False, "error": "Response received but local capture failed", "capture_error": str(exc), "requestCompleted": True, "response": payload})
 
-        client = FirecrawlClient(consumer="lfc", allow_custom_api_url=allow_custom_url)
+        client = FirecrawlClient(consumer="lfc", allow_custom_api_url=allow_custom_url, local_engine=local_engine)
         if args.command == "credits":
             emit(client.credit_usage())
         elif args.command == "team-usage":
@@ -1288,6 +1347,11 @@ def main(argv: list[str] | None = None) -> int:
                     country=args.country,
                     location=args.location,
                     scrape_results=args.scrape_results,
+                    include_domains=split_csv(args.include_domains) or None,
+                    exclude_domains=split_csv(args.exclude_domains) or None,
+                    tbs=args.tbs,
+                    categories=split_csv(args.categories) or None,
+                    highlights=args.highlights,
                 )
             )
         elif args.command == "resolve":
