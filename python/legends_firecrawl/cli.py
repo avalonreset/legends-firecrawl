@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -1340,8 +1341,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
         elif args.command == "search":
-            emit_result(
-                client.search(
+            with warnings.catch_warnings(record=True) as search_notices:
+                warnings.simplefilter("always", DeprecationWarning)
+                search_result = client.search(
                     args.query,
                     limit=args.limit,
                     country=args.country,
@@ -1353,7 +1355,10 @@ def main(argv: list[str] | None = None) -> int:
                     categories=split_csv(args.categories) or None,
                     highlights=args.highlights,
                 )
-            )
+            for notice in search_notices:
+                if issubclass(notice.category, DeprecationWarning):
+                    print(f"lfc search: notice: {notice.message}", file=sys.stderr)
+            emit_result(search_result)
         elif args.command == "resolve":
             emit_result(
                 client.resolve_url(

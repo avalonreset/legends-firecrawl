@@ -239,13 +239,19 @@ _UNICODE_DOTS_RE = re.compile(r"[\u3002\uff0e\uff61]")
 _DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
+def _api_root_shape_error(label: str) -> str:
+    if label == "--local-engine":
+        return f"{label} must be a loopback engine root such as http://127.0.0.1:3002 without embedded credentials."
+    return f"{label} must be an HTTPS API root without embedded credentials."
+
+
 def _parse_url_strict(raw: str, *, label: str = "URL"):
     if any(ord(ch) <= 32 or ord(ch) == 127 for ch in raw):
         raise SafetyError(f"{label} contains whitespace or control characters.")
     if "://" not in raw:
         if label == "URL":
             raise SafetyError("Only public HTTP(S) URLs are supported.")
-        raise SafetyError(f"{label} must be an HTTPS API root without embedded credentials.")
+        raise SafetyError(_api_root_shape_error(label))
     after_scheme = raw.split("://", 1)[1]
     authority = re.split(r"[/?#]", after_scheme, maxsplit=1)[0]
     if "\\" in authority:
@@ -253,7 +259,7 @@ def _parse_url_strict(raw: str, *, label: str = "URL"):
     if "@" in authority:
         if label == "URL":
             raise SafetyError("Credentials embedded in URLs are forbidden.")
-        raise SafetyError(f"{label} must be an HTTPS API root without embedded credentials.")
+        raise SafetyError(_api_root_shape_error(label))
     try:
         parsed = urlparse(raw)
         _ = parsed.port

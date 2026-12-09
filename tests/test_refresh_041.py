@@ -180,6 +180,21 @@ def test_cli_search_flags_reach_client(monkeypatch, capsys, tmp_path):
     assert seen["init"]["local_engine"] is None
 
 
+def test_cli_search_github_rewrite_is_visible_on_stderr(monkeypatch, capsys, tmp_path):
+    # Battle test 0.4.1: Python hides DeprecationWarning by default, so the CLI rewrite was silent.
+    monkeypatch.setenv("LEGENDS_FIRECRAWL_CAPTURE_ROOT", str(tmp_path))
+    sent = capture_requests(monkeypatch, {"success": True, "data": {"web": []}, "creditsUsed": 2})
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "fc-test-key")
+    monkeypatch.setenv("LEGENDS_FIRECRAWL_LEDGER", str(tmp_path / "ledger.jsonl"))
+    monkeypatch.delenv("FIRECRAWL_API_URL", raising=False)
+    code = cli.main(["search", "fastapi", "--categories", "github", "--no-save"])
+    assert code == 0
+    err = capsys.readouterr().err
+    assert "notice" in err and "github" in err and "developer" in err
+    assert sent, "search request was not sent"
+    assert body(sent[0])["categories"] == ["developer"]
+
+
 def test_cli_search_include_and_exclude_flags_conflict(capsys):
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["search", "q", "--include-domains", "a.com", "--exclude-domains", "b.com"])
@@ -295,6 +310,21 @@ def test_local_engine_accepts_loopback_literals(good, expected):
     ],
 )
 def test_local_engine_rejects_everything_else(bad):
+    _check_local_engine_reject(bad)
+
+
+@pytest.mark.parametrize("bad", ["http://user:pw@127.0.0.1:3002", "127.0.0.1:3002"])
+def test_local_engine_shape_errors_do_not_demand_https(bad):
+    # Battle test 0.4.1: the userinfo/scheme-less error used to say "must be an HTTPS API root",
+    # which contradicts the loopback http:// engine this flag exists for.
+    with pytest.raises(client.SafetyError) as excinfo:
+        client.local_engine_root(bad)
+    message = str(excinfo.value)
+    assert "HTTPS" not in message
+    assert "loopback" in message
+
+
+def _check_local_engine_reject(bad):
     if bad.endswith(" "):
         # trailing whitespace is stripped; must still be valid only if loopback
         assert client.local_engine_root(bad) == "http://127.0.0.1:3002"
