@@ -447,13 +447,13 @@ def test_local_engine_rejected_for_alexandria(capsys):
     assert "not supported for 'alexandria'" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("ip", ["169.254.169.254", "10.0.0.1", "127.0.0.1"])
+@pytest.mark.parametrize("ip", ["169.254.169.254", "10.0.0.1", "127.0.0.1", "169.254.169.0xfe", "0x7f.0.0.0x1", "example.123"])
 def test_search_domains_reject_ipv4_literals(ip):
     with pytest.raises(client.SafetyError):
         client.normalize_search_filters(include_domains=[ip])
 
 
-@pytest.mark.parametrize("domain", ["example.com", "docs.python.org", "x1.co", "a-b.io"])
+@pytest.mark.parametrize("domain", ["example.com", "docs.python.org", "x1.co", "a-b.io", "123.com", "xn--e1afmkfd.xn--p1ai"])
 def test_search_domains_still_accept_hostnames(domain):
     assert client.normalize_search_filters(include_domains=[domain])["includeDomains"] == [domain]
 
@@ -472,8 +472,10 @@ def test_tbs_non_string_is_safety_error():
 
 
 def test_doctor_flags_invalid_local_key(monkeypatch):
-    monkeypatch.setenv("FIRECRAWL_LOCAL_API_KEY", "bad\x07key")
-    report, _code = cli.doctor(offline=True, local_engine="http://127.0.0.1:3002")
+    monkeypatch.setenv("FIRECRAWL_LOCAL_API_KEY", "local-canary-prefix\x07local-canary-suffix")
+    report, code = cli.doctor(offline=True, local_engine="http://127.0.0.1:3002")
     check = next(item for item in report["checks"] if item["name"] == "local-engine")
     assert check["status"] == "fail"
-    assert "bad\x07key" not in json.dumps(report)
+    assert code == 1
+    dumped = json.dumps(report)
+    assert "local-canary-prefix" not in dumped and "local-canary-suffix" not in dumped

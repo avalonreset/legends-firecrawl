@@ -65,7 +65,7 @@ RESEARCH_RELATION_MODES = frozenset({"similar", "citers", "references"})
 SEARCH_CATEGORIES = frozenset({"research", "pdf", "developer", "gov"})
 SEARCH_DEPRECATED_CATEGORIES = {"github": "developer"}
 MAX_SEARCH_DOMAINS = 50
-SEARCH_DOMAIN_PATTERN = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z])[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$")
+SEARCH_DOMAIN_PATTERN = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 SEARCH_TBS_PATTERN = re.compile(r"^[A-Za-z0-9_:,./-]{1,128}$")
 LOCAL_ENGINE_KEY_ENV = "FIRECRAWL_LOCAL_API_KEY"
 MAX_BATCH_SCRAPE_URLS = 100
