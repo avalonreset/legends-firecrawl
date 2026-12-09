@@ -65,7 +65,7 @@ RESEARCH_RELATION_MODES = frozenset({"similar", "citers", "references"})
 SEARCH_CATEGORIES = frozenset({"research", "pdf", "developer", "gov"})
 SEARCH_DEPRECATED_CATEGORIES = {"github": "developer"}
 MAX_SEARCH_DOMAINS = 50
-SEARCH_DOMAIN_PATTERN = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$")
+SEARCH_DOMAIN_PATTERN = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z])[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$")
 SEARCH_TBS_PATTERN = re.compile(r"^[A-Za-z0-9_:,./-]{1,128}$")
 LOCAL_ENGINE_KEY_ENV = "FIRECRAWL_LOCAL_API_KEY"
 MAX_BATCH_SCRAPE_URLS = 100
@@ -711,6 +711,8 @@ def normalize_search_filters(
     if exclude:
         fragment["excludeDomains"] = exclude
     if tbs is not None:
+        if not isinstance(tbs, str):
+            raise SafetyError("tbs must be a string time filter such as qdr:d")
         tbs_clean = tbs.strip()
         if tbs_clean:
             if not SEARCH_TBS_PATTERN.fullmatch(tbs_clean):
@@ -766,6 +768,8 @@ class FirecrawlClient:
             raise SafetyError("--local-engine and --allow-custom-api-url are mutually exclusive.")
         self.local_engine = local_engine_root(local_engine) if local_engine is not None else None
         if self.local_engine is not None:
+            if credentials is not None and credentials.source in {"process-env", "key-file", "user-env"}:
+                raise SafetyError("Cloud Firecrawl credentials are never sent to a local engine; omit them or use FIRECRAWL_LOCAL_API_KEY.")
             self.credentials = credentials or load_local_engine_credentials()
         else:
             self.credentials = credentials or load_credentials()

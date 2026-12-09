@@ -437,3 +437,43 @@ def test_doctor_local_engine_does_not_require_cloud_key_or_probe_cloud(monkeypat
     assert names["local-engine"]["detail"]["cloud_key_forwarded"] is False
     assert names["api-key"]["status"] == "skipped"
     assert out["live"]["status"] == "skipped"
+
+
+# Carbon 4 gate round 1 (0.4.1) regressions: L1-L3, I1, I2.
+
+
+def test_local_engine_rejected_for_alexandria(capsys):
+    assert cli.main(["--local-engine", "http://127.0.0.1:3002", "alexandria", "parse", "x.pdf"]) != 0
+    assert "not supported for 'alexandria'" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("ip", ["169.254.169.254", "10.0.0.1", "127.0.0.1"])
+def test_search_domains_reject_ipv4_literals(ip):
+    with pytest.raises(client.SafetyError):
+        client.normalize_search_filters(include_domains=[ip])
+
+
+@pytest.mark.parametrize("domain", ["example.com", "docs.python.org", "x1.co", "a-b.io"])
+def test_search_domains_still_accept_hostnames(domain):
+    assert client.normalize_search_filters(include_domains=[domain])["includeDomains"] == [domain]
+
+
+@pytest.mark.parametrize("source", ["process-env", "key-file", "user-env"])
+def test_local_engine_refuses_explicit_cloud_credentials(source):
+    with pytest.raises(client.SafetyError):
+        client.FirecrawlClient(
+            client.Credentials("fc-cloud-secret", source), consumer="test", local_engine="http://127.0.0.1:3002"
+        )
+
+
+def test_tbs_non_string_is_safety_error():
+    with pytest.raises(client.SafetyError):
+        client.normalize_search_filters(tbs=7)
+
+
+def test_doctor_flags_invalid_local_key(monkeypatch):
+    monkeypatch.setenv("FIRECRAWL_LOCAL_API_KEY", "bad\x07key")
+    report, _code = cli.doctor(offline=True, local_engine="http://127.0.0.1:3002")
+    check = next(item for item in report["checks"] if item["name"] == "local-engine")
+    assert check["status"] == "fail"
+    assert "bad\x07key" not in json.dumps(report)

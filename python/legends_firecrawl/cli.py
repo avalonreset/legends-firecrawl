@@ -31,6 +31,7 @@ from .client import (
     credential_status,
     estimate,
     load_routes,
+    load_local_engine_credentials,
     local_engine_root,
     read_api_key_file,
     usage_summary,
@@ -193,17 +194,18 @@ def doctor(
     if local_engine is not None:
         try:
             engine_root = local_engine_root(local_engine)
+            local_creds = load_local_engine_credentials()
             checks.append({
                 "name": "local-engine",
                 "status": "pass",
                 "detail": {
                     "root": engine_root,
                     "cloud_key_forwarded": False,
-                    "local_key_present": bool(os.environ.get(LOCAL_ENGINE_KEY_ENV, "").strip()),
+                    "local_key_present": bool(local_creds.api_key),
                     "note": "Loopback-only engine. Live readiness is not probed by doctor; run a bounded scrape to verify.",
                 },
             })
-        except SafetyError as exc:
+        except (SafetyError, CredentialError) as exc:
             checks.append({"name": "local-engine", "status": "fail", "detail": str(exc)})
     if not offline and auth["present"] and local_engine is None:
         try:
@@ -801,8 +803,8 @@ def main(argv: list[str] | None = None) -> int:
         if local_engine is not None:
             if allow_custom_url:
                 raise SafetyError("--local-engine and --allow-custom-api-url are mutually exclusive.")
-            if args.command == "vendor":
-                raise SafetyError("--local-engine applies to lfc HTTP routes only; it is not forwarded to the vendor CLI.")
+            if args.command in {"vendor", "alexandria"}:
+                raise SafetyError(f"--local-engine applies to lfc HTTP routes only; it is not supported for '{args.command}'.")
             local_engine_root(local_engine)
         if args.command == "evidence":
             from .evidence import main as evidence_main
