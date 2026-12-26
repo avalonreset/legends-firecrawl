@@ -7,6 +7,8 @@
 [![routes](https://img.shields.io/badge/routes-24%20firecrawl%20v2%20%2B%20114%20alexandria-000000?style=flat-square&labelColor=000000&color=ff0000)](python/legends_firecrawl/routes.json)
 [![license](https://img.shields.io/github/license/avalonreset/legends-firecrawl?label=license&style=flat-square&labelColor=000000&color=666666)](LICENSE)
 
+[![CTO Legends Module](https://img.shields.io/badge/cto--legends-module%20spec%20%26%20handoff-ff0000?style=flat-square&labelColor=000000)](https://cto-legends.com/modules/legends-firecrawl) **Live module spec & agent handoff:** [cto-legends.com/modules/legends-firecrawl](https://cto-legends.com/modules/legends-firecrawl) | **Free AI readiness grader:** [cto-legends.com/grade](https://cto-legends.com/grade)
+
 **Firecrawl v2 and Alexandria CLI engine (`lfc` and `lax`) for coding agents: scrape, map, crawl, parse local PDFs and Office docs, search 43M research papers and 114 Alexandria data providers, enforce fail-closed SERP verification with `/goto` platform resolution, and bank every response on disk with SHA-256 provenance.**
 
 ![Agent Handoff](assets/cards/r1/slot-1-agent-handoff.svg)
