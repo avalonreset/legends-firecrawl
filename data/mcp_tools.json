@@ -1,10 +1,10 @@
 {
   "schema": "legends-firecrawl-mcp-catalog-snapshot/v3",
   "package": "firecrawl-mcp",
-  "version": "3.43.0",
-  "released": "2026-12-08",
-  "snapshot_date": "2026-12-09",
-  "note": "Read-only offline reference snapshot of upstream firecrawl-mcp@3.43.0 for parity tracking. Each tool lists its input-schema property names (params) so radar runs can diff parameter drift. legends-firecrawl executes via direct Firecrawl v2 HTTP and CLI routes and does not use or require Firecrawl MCP.",
+  "version": "3.47.0",
+  "released": "2026-12-22",
+  "snapshot_date": "2026-12-26",
+  "note": "Read-only offline reference snapshot of upstream firecrawl-mcp@3.47.0 (superseding the 2026-12-21 Sentinel target 3.46.0) for parity tracking. Each tool lists its input-schema property names (params) so radar runs can diff parameter drift. legends-firecrawl executes via direct Firecrawl v2 HTTP and CLI routes and does not use or require Firecrawl MCP.",
   "extensions": [
     "io.modelcontextprotocol/skills"
   ],
@@ -19,41 +19,66 @@
     "removed_openapi_endpoints": [
       "/v2/search/research/github"
     ],
+    "cloud_only_search_fields": [
+      "toolDetail",
+      "domainTools",
+      "enrichment"
+    ],
+    "exclusive_search_categories": [
+      "developer",
+      "gov"
+    ],
     "agent_default_model": "spark-2",
     "deprecated_agent_models": [
       "spark-1-mini",
       "spark-1-pro"
     ],
-    "previous_version": "3.42.0",
+    "previous_version": "3.43.0",
+    "sentinel_target_version": "3.46.0",
     "added_since_previous": [
-      "firecrawl_agent_activity",
-      "firecrawl_provider_directory",
-      "firecrawl_recommended_providers",
-      "firecrawl_usage_dashboard",
-      "shopping_search"
+      "firecrawl_alexandria_remix",
+      "firecrawl_alexandria_save",
+      "firecrawl_alexandria_status",
+      "firecrawl_batch_cancel",
+      "firecrawl_batch_create",
+      "firecrawl_batch_export",
+      "firecrawl_batch_run",
+      "firecrawl_batch_status",
+      "firecrawl_creator_alerts",
+      "firecrawl_creator_opportunities",
+      "firecrawl_job_cancel",
+      "firecrawl_job_create",
+      "firecrawl_job_export",
+      "firecrawl_job_run",
+      "firecrawl_job_status"
     ],
     "removed_since_previous": [
-      "firecrawl_extract"
-    ]
+      "firecrawl_agent",
+      "firecrawl_agent_status"
+    ],
+    "removed_rest_note": "firecrawl_agent and firecrawl_agent_status were removed from firecrawl-mcp in 3.47.0, while POST /v2/agent and GET/DELETE /v2/agent/{id} remain active in v2-openapi.json and firecrawl-cli@1.32.0."
   },
   "tools": [
     {
       "name": "firecrawl_scrape",
       "category": "core",
       "readOnlyHint": true,
-      "description": "Scrape a single URL to markdown, HTML, links, summary, branding, JSON, query answers, or execute Alexandria capabilities when passed an alexandria payload.",
+      "description": "Scrape a single URL to markdown, HTML, links (with optional linksOptions.includeText), emails, phoneNumbers, deterministic CSS parse rules (parseOptions), captured network subrequests (networkOptions), summary, branding, file resources, JSON, query answers, or execute Alexandria capabilities when passed an alexandria payload.",
       "params": [
         "conversationId",
         "domainTools",
         "excludeTags",
         "formats",
         "includeTags",
+        "linksOptions",
         "location",
         "lockdown",
         "maxAge",
         "mobile",
+        "networkOptions",
         "objective",
         "onlyMainContent",
+        "parseOptions",
         "parsers",
         "pdfOptions",
         "profile",
@@ -96,11 +121,12 @@
       "name": "firecrawl_search",
       "category": "core",
       "readOnlyHint": true,
-      "description": "Search web, news, images, and Alexandria discovery sources with optional highlights, includeDomains, excludeDomains, domainTools, and categories (research, pdf, developer).",
+      "description": "Search web, news, images, papers, and Alexandria discovery sources with optional highlights, enrichment, includeDomains, excludeDomains, domainTools, and categories (research, pdf, developer, gov; developer and gov each stand alone).",
       "params": [
         "categories",
         "conversationId",
         "domainTools",
+        "enrichment",
         "enterprise",
         "excludeDomains",
         "filter",
@@ -256,43 +282,6 @@
       "category": "crawl",
       "readOnlyHint": true,
       "description": "Check the status and results of an asynchronous crawl job.",
-      "params": [
-        "conversationId",
-        "id",
-        "objective"
-      ],
-      "required": [
-        "id"
-      ]
-    },
-    {
-      "name": "firecrawl_agent",
-      "category": "agent",
-      "readOnlyHint": true,
-      "description": "Start an autonomous web extraction agent job (default spark-2; spark-1-mini and spark-1-pro are deprecated and route to spark-2).",
-      "params": [
-        "conversationId",
-        "effort",
-        "exchange",
-        "maxCredits",
-        "mode",
-        "objective",
-        "prompt",
-        "schema",
-        "strictConstrainToURLs",
-        "threadId",
-        "urls",
-        "zeroDataRetention"
-      ],
-      "required": [
-        "prompt"
-      ]
-    },
-    {
-      "name": "firecrawl_agent_status",
-      "category": "agent",
-      "readOnlyHint": true,
-      "description": "Check the status and output of an agent job.",
       "params": [
         "conversationId",
         "id",
@@ -680,6 +669,7 @@
       "readOnlyHint": true,
       "description": "Search products across online stores and compare one product's offers from every store, with Firecrawl Shopping.",
       "params": [
+        "condition",
         "country",
         "filters",
         "free_shipping",
@@ -698,6 +688,241 @@
       "required": [
         "objective"
       ]
+    },
+    {
+      "name": "firecrawl_job_create",
+      "category": "jobs",
+      "readOnlyHint": false,
+      "description": "Create a Firecrawl job and optionally run up to 500 search, scrape, pipe, or Alexandria operations in parallel.",
+      "params": [
+        "async",
+        "concurrency",
+        "export",
+        "label",
+        "metadata",
+        "ops"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_job_run",
+      "category": "jobs",
+      "readOnlyHint": false,
+      "description": "Run or enqueue operations inside an existing Firecrawl job handle (or jobId: 'new').",
+      "params": [
+        "async",
+        "concurrency",
+        "export",
+        "jobId",
+        "ops"
+      ],
+      "required": [
+        "jobId",
+        "ops"
+      ]
+    },
+    {
+      "name": "firecrawl_job_status",
+      "category": "jobs",
+      "readOnlyHint": true,
+      "description": "Inspect Firecrawl job counts, progress, paginated results, and exports, or list recent jobs.",
+      "params": [
+        "includeData",
+        "jobId",
+        "limit",
+        "offset",
+        "tag",
+        "timeoutMs",
+        "wait"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_job_export",
+      "category": "jobs",
+      "readOnlyHint": false,
+      "description": "Export results from a Firecrawl job as markdown, json, jsonl, csv, tsv, xlsx, or zip.",
+      "params": [
+        "columns",
+        "format",
+        "inline",
+        "jobId",
+        "status",
+        "tag"
+      ],
+      "required": [
+        "jobId"
+      ]
+    },
+    {
+      "name": "firecrawl_job_cancel",
+      "category": "jobs",
+      "readOnlyHint": false,
+      "description": "Cancel all queued operations on a Firecrawl job.",
+      "params": [
+        "jobId"
+      ],
+      "required": [
+        "jobId"
+      ]
+    },
+    {
+      "name": "firecrawl_batch_create",
+      "category": "batch",
+      "readOnlyHint": false,
+      "description": "Run up to 500 independent searches, scrapes, pipes, or Alexandria calls as one batch (batchTools surface).",
+      "params": [
+        "async",
+        "concurrency",
+        "export",
+        "label",
+        "metadata",
+        "ops"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_batch_run",
+      "category": "batch",
+      "readOnlyHint": false,
+      "description": "Run or enqueue operations inside a Firecrawl batch handle (batchTools surface).",
+      "params": [
+        "async",
+        "concurrency",
+        "export",
+        "jobId",
+        "ops"
+      ],
+      "required": [
+        "jobId",
+        "ops"
+      ]
+    },
+    {
+      "name": "firecrawl_batch_status",
+      "category": "batch",
+      "readOnlyHint": true,
+      "description": "Inspect compact progress or paginated results for a Firecrawl batch (batchTools surface).",
+      "params": [
+        "includeData",
+        "jobId",
+        "limit",
+        "offset",
+        "tag",
+        "timeoutMs",
+        "wait"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_batch_export",
+      "category": "batch",
+      "readOnlyHint": false,
+      "description": "Export results from a Firecrawl batch as markdown, json, jsonl, csv, tsv, xlsx, or zip.",
+      "params": [
+        "columns",
+        "format",
+        "inline",
+        "jobId",
+        "status",
+        "tag"
+      ],
+      "required": [
+        "jobId"
+      ]
+    },
+    {
+      "name": "firecrawl_batch_cancel",
+      "category": "batch",
+      "readOnlyHint": false,
+      "description": "Cancel all queued operations on a Firecrawl batch.",
+      "params": [
+        "jobId"
+      ],
+      "required": [
+        "jobId"
+      ]
+    },
+    {
+      "name": "firecrawl_alexandria_save",
+      "category": "creator",
+      "readOnlyHint": false,
+      "description": "Save, edit, publish, or unpublish an item in an Alexandria creator space.",
+      "params": [
+        "bountyId",
+        "builtWith",
+        "contactEmail",
+        "content",
+        "contentType",
+        "documentId",
+        "format",
+        "private",
+        "provenance",
+        "publish",
+        "remixPrompt",
+        "slug",
+        "sources",
+        "summary",
+        "tags",
+        "title",
+        "unpublish",
+        "url",
+        "vault"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_alexandria_status",
+      "category": "creator",
+      "readOnlyHint": true,
+      "description": "List Alexandria creator spaces, inspect draft/published items, or read an item in full.",
+      "params": [
+        "cursor",
+        "documentId",
+        "formats",
+        "limit",
+        "show",
+        "topic",
+        "vault"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_alexandria_remix",
+      "category": "creator",
+      "readOnlyHint": true,
+      "description": "Read a published Alexandria creator item by share URL or creatorSlug/itemSlug for remixing.",
+      "params": [
+        "creatorSlug",
+        "itemSlug",
+        "url"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_creator_opportunities",
+      "category": "creator",
+      "readOnlyHint": false,
+      "description": "Inspect open Alexandria creator bounties and unmet agent search topics.",
+      "params": [
+        "bountyId",
+        "context",
+        "offerKind",
+        "offerOutcome",
+        "optIn",
+        "topic"
+      ],
+      "required": []
+    },
+    {
+      "name": "firecrawl_creator_alerts",
+      "category": "creator",
+      "readOnlyHint": true,
+      "description": "Check newly published items from followed Alexandria creators.",
+      "params": [
+        "limit"
+      ],
+      "required": []
     },
     {
       "name": "firecrawl_credit_usage",

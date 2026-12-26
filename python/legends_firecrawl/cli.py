@@ -15,10 +15,12 @@ from typing import Any
 
 from . import __version__
 from .client import (
+    ACTIVITY_ENDPOINTS,
     ApiError,
     CredentialError,
     DEFAULT_AGENT_MODEL,
     DEFAULT_BATCH_SCRAPE_MAX_URLS,
+    FEEDBACK_ENDPOINTS,
     FirecrawlClient,
     GOV_COURT_TYPES,
     JOB_ID_PATTERN,
@@ -40,11 +42,25 @@ from .client import (
 
 KIT_ROOT = Path(__file__).resolve().parents[2]
 MIN_VENDOR_CLI = "1.23.3"
-RECOMMENDED_VENDOR_CLI = "1.30.0"
+RECOMMENDED_VENDOR_CLI = "1.32.0"
 EXPECTED_VENDOR_CLI = RECOMMENDED_VENDOR_CLI
 _SEMVER_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 BLOCKED_VENDOR_COMMANDS = frozenset({
-    "init", "setup", "launch", "launcher", "login", "logout", "auth", "config", "mcp",
+    "init",
+    "setup",
+    "launch",
+    "launcher",
+    "login",
+    "logout",
+    "auth",
+    "config",
+    "mcp",
+    "env",
+    "terms",
+    "skills",
+    "skills-install",
+    "skills-native",
+    "view-config",
 })
 _CMD_META_RE = re.compile(r'[&|<>^()%!"\r\n\x00]')
 
@@ -321,6 +337,33 @@ def _parse_inline_schema(raw: str | None) -> dict[str, Any] | None:
     return parsed
 
 
+def _parse_inline_parse_rules(raw: str | None) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        raise SafetyError("Invalid JSON in --parse-rules option") from None
+    if not isinstance(parsed, dict):
+        raise SafetyError("--parse-rules must be a JSON object")
+    return parsed
+
+
+def _parse_page_numbers(raw: str | None) -> list[int] | None:
+    if not raw:
+        return None
+    numbers: list[int] = []
+    for token in split_csv(raw):
+        try:
+            value = int(token)
+        except ValueError:
+            raise SafetyError(f"--page-numbers entries must be positive integers, got: {token!r}") from None
+        if value < 1:
+            raise SafetyError("--page-numbers entries must be positive integers")
+        numbers.append(value)
+    return numbers or None
+
+
 def _monitor_kwargs(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "monitor_id": getattr(args, "monitor_id", None),
@@ -383,20 +426,33 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("credits")
     team_usage_cmd = sub.add_parser(
         "team-usage",
-        help="Read free team telemetry (historical credit usage and scrape queue status)",
+        help="Read free team telemetry (historical credit usage, token usage, and scrape queue status)",
     )
     team_usage_cmd.add_argument(
         "--view",
-        choices=["all", "historical", "queue-status"],
+        choices=["all", "historical", "queue-status", "token-usage", "token-usage-historical"],
         default="all",
         help="Telemetry view to fetch (default all)",
     )
     team_usage_cmd.add_argument(
         "--by-api-key",
         action="store_true",
-        help="Break down historical credit usage by API key",
+        help="Break down historical credit or token usage by API key",
     )
     team_usage_cmd.add_argument("--dry-run", action="store_true")
+
+    activity_cmd = sub.add_parser(
+        "activity",
+        help="List recent 24h team API activity via GET /v2/team/activity (free, read-only)",
+    )
+    activity_cmd.add_argument(
+        "--endpoint",
+        choices=sorted(ACTIVITY_ENDPOINTS),
+        help="Optional endpoint filter",
+    )
+    activity_cmd.add_argument("--limit", type=int, help="Maximum entries per page (1-100, default 50 upstream)")
+    activity_cmd.add_argument("--cursor", help="Pagination cursor returned by a previous activity call")
+    activity_cmd.add_argument("--dry-run", action="store_true")
     evidence_parser = sub.add_parser("evidence", add_help=False, help="Portable offline evidence bank operations")
     evidence_parser.add_argument("args", nargs=argparse.REMAINDER)
     alexandria_parser = sub.add_parser("alexandria", add_help=False, help="Offline Alexandria catalog and bounded query routing")
@@ -404,10 +460,36 @@ def build_parser() -> argparse.ArgumentParser:
 
     scrape = sub.add_parser("scrape")
     scrape.add_argument("url")
-    scrape.add_argument("--formats", default="markdown")
+    scrape.add_argument(
+        "--formats",
+        default="markdown",
+        help="Comma-separated formats: markdown, html, rawHtml, links, images, summary, branding, emails, phoneNumbers",
+    )
     scrape.add_argument("--max-age-ms", type=int, default=86_400_000)
     scrape.add_argument("--country", default="US")
     scrape.add_argument("--full-page", action="store_true", help="include navigation and footer content")
+    scrape.add_argument(
+        "--links-include-text",
+        action="store_true",
+        help="Include resolved anchor text in linksWithText alongside links",
+    )
+    scrape_parse_group = scrape.add_mutually_exclusive_group()
+    scrape_parse_group.add_argument(
+        "--parse-rules",
+        help="Inline JSON CSS selector rules object for deterministic parse format (no LLM credits)",
+    )
+    scrape_parse_group.add_argument(
+        "--parse-rules-file",
+        help="Path to JSON CSS selector rules file for deterministic parse format (symlinks refused)",
+    )
+    scrape.add_argument(
+        "--network-urls",
+        help="Comma-separated URL glob patterns (1-10, starting with http://, https://, or *://) for network format capture",
+    )
+    scrape.add_argument(
+        "--markdown-source-preference",
+        help="Comma-separated markdown source preference order: html-conversion,markdown-direct (markdown-direct alone returns HTTP 422 if unavailable)",
+    )
 
     scrape_serp = sub.add_parser("scrape-serp", help="Scrape organic URLs from a saved legends-dataforseo SERP envelope")
     scrape_serp.add_argument("envelope", help="Saved legends-dataforseo SERP JSON (serp --output file)")
@@ -437,10 +519,16 @@ def build_parser() -> argparse.ArgumentParser:
     search_domains = search.add_mutually_exclusive_group()
     search_domains.add_argument("--include-domains", help="comma-separated hostnames to restrict results to")
     search_domains.add_argument("--exclude-domains", help="comma-separated hostnames to leave out of results")
-    search.add_argument("--tbs", help="time filter, e.g. qdr:h, qdr:d, qdr:w, qdr:m, qdr:y or cdr:1,cd_min:MM/DD/YYYY,cd_max:MM/DD/YYYY")
+    search.add_argument("--tbs", help="time filter, e.g. qdr:h, qdr:d, qdr:w, qdr:m, qdr:y or cdr:1,cd_min:MM/DD/YYYY,cd_max:MM/DD/YYYY (mutually exclusive with --from/--to)")
+    search.add_argument("--from", dest="date_from", help="inclusive ISO start date YYYY-MM-DD (mutually exclusive with --tbs)")
+    search.add_argument("--to", dest="date_to", help="inclusive ISO end date YYYY-MM-DD (mutually exclusive with --tbs)")
+    search.add_argument(
+        "--sources",
+        help="comma-separated search sources: web, news, images, papers (default web; papers is free)",
+    )
     search.add_argument(
         "--categories",
-        help="comma-separated: research, pdf, developer, gov (gov stands alone; removed github is rewritten to developer)",
+        help="comma-separated: research, pdf, developer, gov (developer and gov each stand alone; removed github is rewritten to developer)",
     )
     search_hl = search.add_mutually_exclusive_group()
     search_hl.add_argument("--highlights", dest="highlights", action="store_const", const=True, default=None,
@@ -706,6 +794,22 @@ def build_parser() -> argparse.ArgumentParser:
     sf_cmd.add_argument("--query-suggestions")
     sf_cmd.add_argument("--dry-run", action="store_true")
 
+    fb_cmd = sub.add_parser("feedback", help="Submit unified v2 endpoint feedback via POST /v2/feedback (free)")
+    fb_cmd.add_argument("job_id", help="Job UUID (search/scrape/parse/map) or job_<hex> handle (jobs)")
+    fb_cmd.add_argument("--endpoint", required=True, choices=sorted(FEEDBACK_ENDPOINTS), help="Endpoint to rate")
+    fb_cmd.add_argument("--rating", required=True, choices=["good", "bad", "partial"])
+    fb_cmd.add_argument("--issues", help="Comma-separated issue slugs (e.g. missing_content,stale_data)")
+    fb_cmd.add_argument("--tags", help="Comma-separated tag slugs")
+    fb_cmd.add_argument("--note", help="Free-text explanation (max 4000 chars)")
+    fb_cmd.add_argument("--objective", help="Optional job objective (max 2000 chars)")
+    fb_cmd.add_argument("--url", help="Relevant public URL")
+    fb_cmd.add_argument("--page-numbers", help="Comma-separated positive page numbers (e.g. 1,2,5)")
+    fb_cmd.add_argument("--valuable-sources", help="Comma-separated URLs or JSON array of {url, reason}")
+    fb_cmd.add_argument("--missing-content", action="append", help="Missing topic(s) or JSON array of {topic, description}")
+    fb_cmd.add_argument("--query-suggestions")
+    fb_cmd.add_argument("--external-request-id", help="Optional caller correlation id (max 128 chars)")
+    fb_cmd.add_argument("--dry-run", action="store_true")
+
     for guarded in (scrape, resolve, scrape_serp):
         if guarded is not scrape_serp:
             guarded.add_argument("--serp-envelope", help="SERP envelope the target came from; refused unless verified")
@@ -716,6 +820,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     for capture_parser in (
         team_usage_cmd,
+        activity_cmd,
         scrape,
         scrape_serp,
         mapping,
@@ -735,6 +840,7 @@ def build_parser() -> argparse.ArgumentParser:
         agent_status,
         interact_cmd,
         sf_cmd,
+        fb_cmd,
     ):
         capture_parser.add_argument("--receipt", action="store_true", help="Print archive receipt only; full response remains saved")
         capture_parser.add_argument("--workspace", help="Client/project identity recorded with capture")
@@ -861,6 +967,15 @@ def main(argv: list[str] | None = None) -> int:
             tu_plan = FirecrawlClient.team_usage_preview(args.view, by_api_key=args.by_api_key)
             if args.dry_run:
                 emit(tu_plan)
+                return 0
+        elif args.command == "activity":
+            act_plan = FirecrawlClient.team_activity_preview(
+                endpoint=args.endpoint,
+                limit=args.limit,
+                cursor=args.cursor,
+            )
+            if args.dry_run:
+                emit(act_plan)
                 return 0
 
         if args.command == "crawl-preview":
@@ -1136,6 +1251,25 @@ def main(argv: list[str] | None = None) -> int:
             if args.dry_run:
                 emit(sf_plan)
                 return 0
+        elif args.command == "feedback":
+            fb_plan = FirecrawlClient.endpoint_feedback_preview(
+                args.endpoint,
+                args.job_id,
+                rating=args.rating,
+                issues=split_csv(args.issues) or None,
+                tags=split_csv(args.tags) or None,
+                note=args.note,
+                objective=args.objective,
+                url=args.url,
+                page_numbers=_parse_page_numbers(args.page_numbers),
+                valuable_sources=_parse_valuable_sources(args.valuable_sources),
+                missing_content=_parse_missing_content(args.missing_content),
+                query_suggestions=args.query_suggestions,
+                external_request_id=args.external_request_id,
+            )
+            if args.dry_run:
+                emit(fb_plan)
+                return 0
 
         serp_provenance = None
         serp_envelope = None
@@ -1207,16 +1341,33 @@ def main(argv: list[str] | None = None) -> int:
             emit(client.credit_usage())
         elif args.command == "team-usage":
             emit_result(client.team_usage(view=args.view, by_api_key=args.by_api_key, dry_run=args.dry_run))
-        elif args.command == "scrape":
+        elif args.command == "activity":
             emit_result(
-                client.scrape(
-                    args.url,
-                    formats=split_csv(args.formats),
-                    only_main_content=not args.full_page,
-                    max_age_ms=args.max_age_ms,
-                    country=args.country,
+                client.team_activity(
+                    endpoint=args.endpoint,
+                    limit=args.limit,
+                    cursor=args.cursor,
+                    dry_run=args.dry_run,
                 )
             )
+        elif args.command == "scrape":
+            scrape_kwargs: dict[str, Any] = {
+                "formats": split_csv(args.formats),
+                "only_main_content": not args.full_page,
+                "max_age_ms": args.max_age_ms,
+                "country": args.country,
+            }
+            if args.links_include_text:
+                scrape_kwargs["links_include_text"] = True
+            if args.parse_rules is not None:
+                scrape_kwargs["parse_rules"] = _parse_inline_parse_rules(args.parse_rules)
+            if args.parse_rules_file is not None:
+                scrape_kwargs["parse_rules_file"] = args.parse_rules_file
+            if args.network_urls is not None:
+                scrape_kwargs["network_urls"] = split_csv(args.network_urls)
+            if args.markdown_source_preference is not None:
+                scrape_kwargs["markdown_source_preference"] = split_csv(args.markdown_source_preference)
+            emit_result(client.scrape(args.url, **scrape_kwargs))
         elif args.command == "scrape-serp":
             from .serp_guard import WEBSITE_NAME_PLATFORMS
 
@@ -1343,20 +1494,26 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
         elif args.command == "search":
+            search_kwargs: dict[str, Any] = {
+                "limit": args.limit,
+                "country": args.country,
+                "location": args.location,
+                "scrape_results": args.scrape_results,
+                "include_domains": split_csv(args.include_domains) or None,
+                "exclude_domains": split_csv(args.exclude_domains) or None,
+                "tbs": args.tbs,
+                "categories": split_csv(args.categories) or None,
+                "highlights": args.highlights,
+            }
+            if args.date_from is not None:
+                search_kwargs["date_from"] = args.date_from
+            if args.date_to is not None:
+                search_kwargs["date_to"] = args.date_to
+            if args.sources is not None:
+                search_kwargs["sources"] = split_csv(args.sources)
             with warnings.catch_warnings(record=True) as search_notices:
                 warnings.simplefilter("always", DeprecationWarning)
-                search_result = client.search(
-                    args.query,
-                    limit=args.limit,
-                    country=args.country,
-                    location=args.location,
-                    scrape_results=args.scrape_results,
-                    include_domains=split_csv(args.include_domains) or None,
-                    exclude_domains=split_csv(args.exclude_domains) or None,
-                    tbs=args.tbs,
-                    categories=split_csv(args.categories) or None,
-                    highlights=args.highlights,
-                )
+                search_result = client.search(args.query, **search_kwargs)
             for notice in search_notices:
                 if issubclass(notice.category, DeprecationWarning):
                     print(f"lfc search: notice: {notice.message}", file=sys.stderr)
@@ -1548,6 +1705,25 @@ def main(argv: list[str] | None = None) -> int:
                     dry_run=args.dry_run,
                 )
             )
+        elif args.command == "feedback":
+            emit_result(
+                client.endpoint_feedback(
+                    args.endpoint,
+                    args.job_id,
+                    rating=args.rating,
+                    issues=split_csv(args.issues) or None,
+                    tags=split_csv(args.tags) or None,
+                    note=args.note,
+                    objective=args.objective,
+                    url=args.url,
+                    page_numbers=_parse_page_numbers(args.page_numbers),
+                    valuable_sources=_parse_valuable_sources(args.valuable_sources),
+                    missing_content=_parse_missing_content(args.missing_content),
+                    query_suggestions=args.query_suggestions,
+                    external_request_id=args.external_request_id,
+                    dry_run=args.dry_run,
+                )
+            )
         else:
             raise SafetyError(f"unknown command {args.command}")
         return 2 if capture_failed else 0
@@ -1562,10 +1738,10 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(resolved_partial, dict) and resolved_partial.get("resolved_url"):
             failure["resolved_result"] = resolved_partial
         if exc.response is not None and args.command in {
-            "team-usage", "scrape", "scrape-serp", "map", "search", "resolve",
+            "team-usage", "activity", "scrape", "scrape-serp", "map", "search", "resolve",
             "crawl-preview", "crawl", "crawl-status", "crawl-cancel", "crawl-errors", "crawl-active",
             "batch-scrape", "developer", "research", "gov", "parse", "agent", "agent-status",
-            "interact", "monitor", "search-feedback",
+            "interact", "monitor", "search-feedback", "feedback",
         }:
             emit_result(failure)
         else: emit(failure)

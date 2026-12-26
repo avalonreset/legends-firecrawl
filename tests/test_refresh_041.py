@@ -205,7 +205,7 @@ def test_cli_search_include_and_exclude_flags_conflict(capsys):
 def test_routes_json_catalogs_search_filters_and_engines():
     routes = client.load_routes()
     search = next(r for r in routes["routes"] if r["name"] == "search")
-    assert set(search["filters"]) == {"include_domains", "exclude_domains", "tbs", "categories", "highlights"}
+    assert set(search["filters"]) == {"include_domains", "exclude_domains", "tbs", "date", "sources", "categories", "highlights"}
     assert search["filters"]["categories"]["rewritten"] == {"github": "developer"}
     assert routes["engines"]["local"]["env_inherited"] is False
     assert routes["engines"]["local"]["cloud_key_forwarded"] is False

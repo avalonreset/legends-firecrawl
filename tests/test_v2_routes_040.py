@@ -428,27 +428,48 @@ def test_team_usage_telemetry_routes_and_cli_capture(monkeypatch: pytest.MonkeyP
         assert Path(out["_capture"]["rawFilePath"]).is_file()
 
 
-def test_mcp_tools_snapshot_matches_3_43_0():
+def test_mcp_tools_snapshot_matches_3_47_0():
     snapshot = json.loads((ROOT / "data" / "mcp_tools.json").read_text(encoding="utf-8"))
     assert snapshot["package"] == "firecrawl-mcp"
-    assert snapshot["version"] == "3.43.0"
-    assert snapshot["surface_changes"]["previous_version"] == "3.42.0"
-    assert snapshot["surface_changes"]["removed_since_previous"] == ["firecrawl_extract"]
-    assert len(snapshot["tools"]) == 39
+    assert snapshot["version"] == "3.47.0"
+    assert snapshot["surface_changes"]["previous_version"] == "3.43.0"
+    assert snapshot["surface_changes"]["sentinel_target_version"] == "3.46.0"
+    assert snapshot["surface_changes"]["removed_since_previous"] == [
+        "firecrawl_agent",
+        "firecrawl_agent_status",
+    ]
+    assert len(snapshot["tools"]) == 52
     assert all(isinstance(entry.get("params"), list) for entry in snapshot["tools"])
     by_name = {entry["name"]: entry for entry in snapshot["tools"]}
     assert "firecrawl_extract" not in by_name
+    assert "firecrawl_agent" not in by_name
+    assert "firecrawl_agent_status" not in by_name
     for added in (
         "shopping_search",
-        "firecrawl_agent_activity",
-        "firecrawl_provider_directory",
-        "firecrawl_recommended_providers",
-        "firecrawl_usage_dashboard",
+        "firecrawl_job_create",
+        "firecrawl_job_run",
+        "firecrawl_job_status",
+        "firecrawl_job_export",
+        "firecrawl_job_cancel",
+        "firecrawl_batch_create",
+        "firecrawl_batch_run",
+        "firecrawl_batch_status",
+        "firecrawl_batch_export",
+        "firecrawl_batch_cancel",
+        "firecrawl_alexandria_save",
+        "firecrawl_alexandria_status",
+        "firecrawl_alexandria_remix",
+        "firecrawl_creator_opportunities",
+        "firecrawl_creator_alerts",
     ):
         assert added in by_name
     search_params = set(by_name["firecrawl_search"]["params"])
-    assert {"includeDomains", "excludeDomains", "tbs", "categories", "highlights"} <= search_params
+    assert {"includeDomains", "excludeDomains", "tbs", "categories", "highlights", "enrichment"} <= search_params
+    scrape_params = set(by_name["firecrawl_scrape"]["params"])
+    assert {"linksOptions", "parseOptions", "networkOptions"} <= scrape_params
+    assert "condition" in set(by_name["shopping_search"]["params"])
     assert snapshot["surface_changes"]["agent_default_model"] == "spark-2"
+    assert set(snapshot["surface_changes"]["exclusive_search_categories"]) == {"developer", "gov"}
     assert "firecrawl_find_tools" in snapshot["surface_changes"]["unlisted_on_default_full_surface"]
     tool_names = {entry["name"] for entry in snapshot["tools"]}
     for expected in (

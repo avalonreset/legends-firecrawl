@@ -41,7 +41,7 @@ def test_routes_catalog_includes_all_v2_capabilities():
     assert catalog["schema"] == "legends-firecrawl-routes/v1"
     assert catalog["vendor_cli"] == "firecrawl-cli>=1.23.3"
     assert catalog["vendor_cli_min"] == "1.23.3"
-    assert catalog["vendor_cli_recommended"] == "1.30.0"
+    assert catalog["vendor_cli_recommended"] == "1.32.0"
     by_name = {item["name"]: item for item in catalog["routes"]}
     expected = {
         "team-usage": ("GET", "/v2/team/credit-usage/historical", False),

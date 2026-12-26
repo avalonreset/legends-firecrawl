@@ -17,7 +17,7 @@ import socket
 import sys
 import warnings
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -34,7 +34,24 @@ MAX_PARSE_BYTES = 50 * 1024 * 1024
 JOB_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{12,128}$")
 RESOURCE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{3,128}$")
 _MACOS_SYSTEM_SYMLINKS = {Path("/var"), Path("/tmp"), Path("/etc")}
-SCRAPE_ALLOWED_FORMATS = frozenset({"markdown", "html", "rawHtml", "links", "images", "summary", "branding"})
+SCRAPE_ALLOWED_FORMATS = frozenset({
+    "markdown",
+    "html",
+    "rawHtml",
+    "links",
+    "images",
+    "summary",
+    "branding",
+    "emails",
+    "phoneNumbers",
+})
+SCRAPE_MARKDOWN_SOURCE_PREFERENCES = frozenset({"html-conversion", "markdown-direct"})
+MAX_PARSE_RULES_DEPTH = 5
+MAX_PARSE_RULES_FIELDS = 100
+MAX_PARSE_RULES_BYTES = 256 * 1024
+MAX_NETWORK_URL_PATTERNS = 10
+MAX_NETWORK_URL_PATTERN_LEN = 2048
+NETWORK_URL_PREFIXES = ("http://", "https://", "*://")
 PARSE_ALLOWED_FORMATS = frozenset({"markdown", "html", "rawHtml", "links", "images", "summary", "json", "attributes"})
 PARSE_CONTENT_TYPES = {
     ".html": "text/html",
@@ -59,11 +76,33 @@ MONITOR_SEARCH_WINDOWS = frozenset({"5m", "15m", "1h", "6h", "24h", "7d"})
 MONITOR_PAGE_STATUSES = frozenset({"same", "new", "changed", "removed", "error"})
 SEARCH_FEEDBACK_RATINGS = frozenset({"good", "bad", "partial"})
 SEARCH_FEEDBACK_OPT_OUT_ENVS = ("FIRECRAWL_NO_SEARCH_FEEDBACK", "FIRECRAWL_DISABLE_SEARCH_FEEDBACK")
+FEEDBACK_OPT_OUT_ENVS = ("FIRECRAWL_NO_FEEDBACK", "FIRECRAWL_DISABLE_FEEDBACK", *SEARCH_FEEDBACK_OPT_OUT_ENVS)
+FEEDBACK_ENDPOINTS = frozenset({"search", "scrape", "parse", "map", "jobs"})
+FEEDBACK_TAG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,79}$")
+FEEDBACK_JOB_HANDLE_PATTERN = re.compile(r"^job_[0-9a-f]{16,32}$")
+ACTIVITY_ENDPOINTS = frozenset({
+    "alexandria",
+    "scrape",
+    "crawl",
+    "batch_scrape",
+    "search",
+    "extract",
+    "llmstxt",
+    "deep_research",
+    "map",
+    "agent",
+    "browser",
+    "interact",
+})
+MAX_ACTIVITY_LIMIT = 100
 RESEARCH_MODES = frozenset({"papers", "inspect", "related", "read"})
 RESEARCH_DEPRECATED_MODES = {"github": "developer"}
 RESEARCH_RELATION_MODES = frozenset({"similar", "citers", "references"})
 SEARCH_CATEGORIES = frozenset({"research", "pdf", "developer", "gov"})
+SEARCH_EXCLUSIVE_CATEGORIES = frozenset({"gov", "developer"})
 SEARCH_DEPRECATED_CATEGORIES = {"github": "developer"}
+SEARCH_SOURCES = frozenset({"web", "news", "images", "papers"})
+SEARCH_ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_SEARCH_DOMAINS = 50
 SEARCH_DOMAIN_PATTERN = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 SEARCH_TBS_PATTERN = re.compile(r"^[A-Za-z0-9_:,./-]{1,128}$")
@@ -87,7 +126,7 @@ GOV_COURT_TYPES = frozenset({
 })
 GOV_SOURCES = frozenset({"web", "gov"})
 GOV_MAX_CITES = 32
-TEAM_USAGE_VIEWS = frozenset({"all", "historical", "queue-status"})
+TEAM_USAGE_VIEWS = frozenset({"all", "historical", "queue-status", "token-usage", "token-usage-historical"})
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -645,6 +684,271 @@ def is_search_feedback_disabled_locally() -> bool:
     return any(os.environ.get(name, "").strip().lower() in truthy for name in SEARCH_FEEDBACK_OPT_OUT_ENVS)
 
 
+def is_feedback_disabled_locally() -> bool:
+    truthy = {"1", "true", "yes", "on"}
+    return any(os.environ.get(name, "").strip().lower() in truthy for name in FEEDBACK_OPT_OUT_ENVS)
+
+
+def load_parse_rules_file(path: str | Path) -> dict[str, Any]:
+    """Load a JSON parse-rules mapping from a regular non-symlink local file."""
+    target = _safe_local_path(path)
+    if not target.exists() or not target.is_file():
+        raise SafetyError(f"Parse rules file does not exist or is not a regular file: {target.name}")
+    try:
+        if target.stat().st_size > MAX_PARSE_RULES_BYTES:
+            raise SafetyError(f"Parse rules file exceeds maximum size limit ({MAX_PARSE_RULES_BYTES} bytes)")
+        loaded = json.loads(target.read_text(encoding="utf-8-sig"))
+    except SafetyError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise SafetyError(f"Cannot read parse rules file {target.name}: {exc.__class__.__name__}") from None
+    if not isinstance(loaded, dict):
+        raise SafetyError("parse rules must be a JSON object mapping field names to selector rules")
+    return loaded
+
+
+def _validate_parse_rules(rules: Any, *, depth: int = 1, counter: list[int] | None = None) -> dict[str, Any]:
+    """Validate declarative CSS parse rules (up to 5 nesting levels and 100 total fields)."""
+    if counter is None:
+        counter = [0]
+    if depth > MAX_PARSE_RULES_DEPTH:
+        raise SafetyError(f"parse rules exceed maximum nesting depth of {MAX_PARSE_RULES_DEPTH}")
+    if not isinstance(rules, dict) or not rules:
+        raise SafetyError("parse rules must be a non-empty JSON object")
+    cleaned: dict[str, Any] = {}
+    for raw_key, raw_val in rules.items():
+        if not isinstance(raw_key, str) or not raw_key.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_key):
+            raise SafetyError("parse rule field names must be non-empty strings without control characters")
+        key = raw_key.strip()
+        counter[0] += 1
+        if counter[0] > MAX_PARSE_RULES_FIELDS:
+            raise SafetyError(f"parse rules exceed maximum of {MAX_PARSE_RULES_FIELDS} total fields")
+        if isinstance(raw_val, str):
+            sel = raw_val.strip()
+            if not sel or any(ord(ch) < 32 or ord(ch) == 127 for ch in sel):
+                raise SafetyError(f"parse rule '{key}' selector must be a non-empty string")
+            cleaned[key] = sel
+        elif isinstance(raw_val, dict):
+            unknown_keys = set(raw_val) - {"selector", "type", "output"}
+            if unknown_keys:
+                raise SafetyError(
+                    f"parse rule '{key}' contains unsupported keys: {', '.join(sorted(unknown_keys))}"
+                )
+            selector = raw_val.get("selector")
+            if not isinstance(selector, str) or not selector.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in selector):
+                raise SafetyError(f"parse rule '{key}' requires a non-empty string 'selector'")
+            rule_obj: dict[str, Any] = {"selector": selector.strip()}
+            if "type" in raw_val and raw_val["type"] is not None:
+                rule_type = raw_val["type"]
+                if rule_type not in {"item", "list"}:
+                    raise SafetyError(f"parse rule '{key}' type must be 'item' or 'list'")
+                rule_obj["type"] = rule_type
+            if "output" in raw_val and raw_val["output"] is not None:
+                output_val = raw_val["output"]
+                if isinstance(output_val, str):
+                    out_clean = output_val.strip()
+                    if not out_clean or any(ord(ch) < 32 or ord(ch) == 127 for ch in out_clean):
+                        raise SafetyError(f"parse rule '{key}' output must be a non-empty string or nested rules object")
+                    rule_obj["output"] = out_clean
+                elif isinstance(output_val, dict):
+                    rule_obj["output"] = _validate_parse_rules(output_val, depth=depth + 1, counter=counter)
+                else:
+                    raise SafetyError(f"parse rule '{key}' output must be a string or nested rules object")
+            cleaned[key] = rule_obj
+        else:
+            raise SafetyError(f"parse rule '{key}' must be a CSS selector string or rule object")
+    return cleaned
+
+
+def _validate_network_url_patterns(urls: Any) -> list[str]:
+    """Validate 1..10 network capture URL glob patterns."""
+    if not isinstance(urls, list) or not urls:
+        raise SafetyError("network format requires a non-empty list of 1 to 10 URL patterns")
+    if len(urls) > MAX_NETWORK_URL_PATTERNS:
+        raise SafetyError(f"network format accepts at most {MAX_NETWORK_URL_PATTERNS} URL patterns")
+    cleaned: list[str] = []
+    for raw in urls:
+        if not isinstance(raw, str) or not raw.strip():
+            raise SafetyError("network URL patterns must be non-empty strings")
+        pat = raw.strip()
+        if len(pat) > MAX_NETWORK_URL_PATTERN_LEN:
+            raise SafetyError(f"network URL pattern exceeds {MAX_NETWORK_URL_PATTERN_LEN} characters")
+        if any(ord(ch) <= 32 or ord(ch) == 127 for ch in pat):
+            raise SafetyError("network URL patterns must not contain whitespace or control characters")
+        if not pat.startswith(NETWORK_URL_PREFIXES):
+            raise SafetyError("network URL patterns must start with http://, https://, or *://")
+        after_scheme = pat.split("://", 1)[1]
+        authority = re.split(r"[/?#]", after_scheme, maxsplit=1)[0]
+        if "@" in authority or "\\" in authority:
+            raise SafetyError("network URL pattern authority must not contain credentials or backslashes")
+        host_part = authority.lower().strip()
+        if host_part.startswith("["):
+            host_part = host_part[1:].split("]", 1)[0]
+        elif ":" in host_part:
+            host_part = host_part.rsplit(":", 1)[0]
+        host_part = host_part.rstrip(".")
+        if (
+            host_part in {"localhost", "localhost.localdomain"}
+            or host_part.endswith((".local", ".localhost", ".internal", ".home.arpa"))
+        ):
+            raise SafetyError("network URL patterns cannot target local or internal hosts")
+        if "*" not in host_part and host_part:
+            try:
+                addr = ipaddress.ip_address(host_part)
+            except ValueError:
+                addr = None
+            if addr is not None and not _is_public_ip(addr):
+                raise SafetyError("network URL patterns cannot target private, loopback, or link-local IP addresses")
+        cleaned.append(pat)
+    return cleaned
+
+
+def _validate_markdown_source_preference(prefs: Any) -> list[str]:
+    if not isinstance(prefs, list) or not prefs:
+        raise SafetyError("markdown sourcePreference must be a non-empty list of preference names")
+    cleaned: list[str] = []
+    for raw in prefs:
+        if not isinstance(raw, str):
+            raise SafetyError("markdown sourcePreference entries must be strings")
+        val = raw.strip()
+        if val not in SCRAPE_MARKDOWN_SOURCE_PREFERENCES:
+            raise SafetyError(
+                f"markdown sourcePreference entries must be among: {', '.join(sorted(SCRAPE_MARKDOWN_SOURCE_PREFERENCES))}"
+            )
+        if val in cleaned:
+            raise SafetyError(f"markdown sourcePreference contains duplicate entry '{val}'")
+        cleaned.append(val)
+    return cleaned
+
+
+def normalize_scrape_formats(
+    formats: list[str | dict[str, Any]] | None = None,
+    *,
+    links_include_text: bool = False,
+    parse_rules: dict[str, Any] | None = None,
+    parse_rules_file: str | Path | None = None,
+    network_urls: list[str] | None = None,
+    markdown_source_preference: list[str] | None = None,
+) -> list[str | dict[str, Any]]:
+    """Validate and normalize /v2/scrape formats (string names and typed deterministic objects)."""
+    if parse_rules is not None and parse_rules_file is not None:
+        raise SafetyError("--parse-rules and --parse-rules-file are mutually exclusive; pass only one.")
+    resolved_parse_rules = load_parse_rules_file(parse_rules_file) if parse_rules_file is not None else parse_rules
+    raw_formats: list[str | dict[str, Any]] = list(formats) if formats else ["markdown"]
+    normalized: list[str | dict[str, Any]] = []
+    seen_types: set[str] = set()
+    for item in raw_formats:
+        if isinstance(item, str):
+            name = item.strip()
+            if name not in SCRAPE_ALLOWED_FORMATS:
+                raise SafetyError(f"Unsupported default-safe scrape formats: {name}")
+            if name not in seen_types:
+                normalized.append(name)
+                seen_types.add(name)
+        elif isinstance(item, dict):
+            fmt_type = item.get("type")
+            if not isinstance(fmt_type, str) or not fmt_type.strip():
+                raise SafetyError("Typed scrape format object requires a string 'type' field.")
+            fmt_type = fmt_type.strip()
+            if fmt_type == "markdown":
+                unknown_keys = set(item) - {"type", "includeLinks", "includeImages", "sourcePreference"}
+                if unknown_keys:
+                    raise SafetyError(f"Unsupported markdown format keys: {', '.join(sorted(unknown_keys))}")
+                obj: dict[str, Any] = {"type": "markdown"}
+                for bool_key in ("includeLinks", "includeImages"):
+                    if bool_key in item and item[bool_key] is not None:
+                        if not isinstance(item[bool_key], bool):
+                            raise SafetyError(f"markdown format '{bool_key}' must be a boolean")
+                        obj[bool_key] = item[bool_key]
+                if "sourcePreference" in item and item["sourcePreference"] is not None:
+                    obj["sourcePreference"] = _validate_markdown_source_preference(item["sourcePreference"])
+                normalized.append(obj if len(obj) > 1 else "markdown")
+                seen_types.add("markdown")
+            elif fmt_type == "links":
+                unknown_keys = set(item) - {"type", "includeText"}
+                if unknown_keys:
+                    raise SafetyError(f"Unsupported links format keys: {', '.join(sorted(unknown_keys))}")
+                obj = {"type": "links"}
+                if "includeText" in item and item["includeText"] is not None:
+                    if not isinstance(item["includeText"], bool):
+                        raise SafetyError("links format 'includeText' must be a boolean")
+                    obj["includeText"] = item["includeText"]
+                normalized.append(obj if len(obj) > 1 else "links")
+                seen_types.add("links")
+            elif fmt_type == "parse":
+                unknown_keys = set(item) - {"type", "rules"}
+                if unknown_keys:
+                    raise SafetyError(f"Unsupported parse format keys: {', '.join(sorted(unknown_keys))}")
+                if "rules" not in item:
+                    raise SafetyError("parse format object requires 'rules'")
+                normalized.append({"type": "parse", "rules": _validate_parse_rules(item["rules"])})
+                seen_types.add("parse")
+            elif fmt_type == "network":
+                unknown_keys = set(item) - {"type", "urls"}
+                if unknown_keys:
+                    raise SafetyError(f"Unsupported network format keys: {', '.join(sorted(unknown_keys))}")
+                if "urls" not in item:
+                    raise SafetyError("network format object requires 'urls'")
+                normalized.append({"type": "network", "urls": _validate_network_url_patterns(item["urls"])})
+                seen_types.add("network")
+            elif fmt_type in SCRAPE_ALLOWED_FORMATS:
+                unknown_keys = set(item) - {"type"}
+                if unknown_keys:
+                    raise SafetyError(f"Unsupported {fmt_type} format keys: {', '.join(sorted(unknown_keys))}")
+                if fmt_type not in seen_types:
+                    normalized.append(fmt_type)
+                    seen_types.add(fmt_type)
+            else:
+                raise SafetyError(f"Unsupported default-safe scrape formats: {fmt_type}")
+        else:
+            raise SafetyError("Scrape formats entries must be format names or typed format objects.")
+
+    if links_include_text:
+        upgraded = False
+        for idx, entry in enumerate(normalized):
+            if entry == "links":
+                normalized[idx] = {"type": "links", "includeText": True}
+                upgraded = True
+                break
+            if isinstance(entry, dict) and entry.get("type") == "links":
+                normalized[idx] = {**entry, "includeText": True}
+                upgraded = True
+                break
+        if not upgraded:
+            normalized.append({"type": "links", "includeText": True})
+
+    if markdown_source_preference is not None:
+        prefs = _validate_markdown_source_preference(markdown_source_preference)
+        upgraded = False
+        for idx, entry in enumerate(normalized):
+            if entry == "markdown":
+                normalized[idx] = {"type": "markdown", "sourcePreference": prefs}
+                upgraded = True
+                break
+            if isinstance(entry, dict) and entry.get("type") == "markdown":
+                normalized[idx] = {**entry, "sourcePreference": prefs}
+                upgraded = True
+                break
+        if not upgraded:
+            normalized.append({"type": "markdown", "sourcePreference": prefs})
+
+    if resolved_parse_rules is not None:
+        if any(isinstance(entry, dict) and entry.get("type") == "parse" for entry in normalized):
+            raise SafetyError("parse format was provided twice; pass rules once via formats or --parse-rules.")
+        normalized.append({"type": "parse", "rules": _validate_parse_rules(resolved_parse_rules)})
+
+    if network_urls is not None:
+        if any(isinstance(entry, dict) and entry.get("type") == "network" for entry in normalized):
+            raise SafetyError("network format was provided twice; pass URL patterns once via formats or --network-urls.")
+        normalized.append({"type": "network", "urls": _validate_network_url_patterns(network_urls)})
+
+    return normalized
+
+
+def _format_scope_labels(formats: list[str | dict[str, Any]]) -> list[str]:
+    return [entry if isinstance(entry, str) else str(entry.get("type", "unknown")) for entry in formats]
+
+
 def _error_detail(raw: bytes) -> str:
     text = raw.decode("utf-8", errors="replace")[:1000]
     try:
@@ -684,21 +988,37 @@ def _normalize_search_domains(values: list[str] | None, label: str) -> list[str]
     return cleaned
 
 
+def _validate_iso_date(value: Any, label: str) -> str:
+    if not isinstance(value, str):
+        raise SafetyError(f"{label} must be an ISO date string (YYYY-MM-DD)")
+    cleaned = value.strip()
+    if not SEARCH_ISO_DATE_PATTERN.fullmatch(cleaned):
+        raise SafetyError(f"{label} must use YYYY-MM-DD format: {value!r}")
+    try:
+        date.fromisoformat(cleaned)
+    except ValueError:
+        raise SafetyError(f"{label} is not a valid calendar date: {value!r}") from None
+    return cleaned
+
+
 def normalize_search_filters(
     *,
     include_domains: list[str] | None = None,
     exclude_domains: list[str] | None = None,
     tbs: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
     categories: list[str] | None = None,
     highlights: bool | None = None,
 ) -> dict[str, Any]:
     """Validate optional /v2/search filters and return the camelCase payload fragment.
 
-    - ``includeDomains`` and ``excludeDomains`` are mutually exclusive upstream.
+    - ``includeDomains`` and ``excludeDomains`` are mutually exclusive in house policy.
     - ``categories`` accepts research/pdf/developer/gov; the removed ``github`` category
-      (upstream HTTP 400) is rewritten to ``developer`` with a DeprecationWarning, and ``gov``
-      cannot be combined with other categories.
+      (upstream HTTP 400) is rewritten to ``developer`` with a DeprecationWarning, and neither
+      ``developer`` nor ``gov`` can be combined with other categories.
     - ``tbs`` is a time-based filter such as ``qdr:d`` / ``qdr:w`` or a ``cdr:1,cd_min:...`` range.
+    - ``date`` (``date_from`` / ``date_to``, ISO ``YYYY-MM-DD``) is mutually exclusive with ``tbs``.
     - ``highlights`` is only sent when explicitly set (``None`` keeps the upstream default).
     """
     fragment: dict[str, Any] = {}
@@ -710,6 +1030,7 @@ def normalize_search_filters(
         fragment["includeDomains"] = include
     if exclude:
         fragment["excludeDomains"] = exclude
+    tbs_clean = ""
     if tbs is not None:
         if not isinstance(tbs, str):
             raise SafetyError("tbs must be a string time filter such as qdr:d")
@@ -718,6 +1039,17 @@ def normalize_search_filters(
             if not SEARCH_TBS_PATTERN.fullmatch(tbs_clean):
                 raise SafetyError("tbs must be a time filter such as qdr:h, qdr:d, qdr:w, qdr:m, qdr:y or cdr:1,cd_min:MM/DD/YYYY,cd_max:MM/DD/YYYY")
             fragment["tbs"] = tbs_clean
+    date_obj: dict[str, str] = {}
+    if date_from is not None and (not isinstance(date_from, str) or date_from.strip()):
+        date_obj["from"] = _validate_iso_date(date_from, "date_from (--from)")
+    if date_to is not None and (not isinstance(date_to, str) or date_to.strip()):
+        date_obj["to"] = _validate_iso_date(date_to, "date_to (--to)")
+    if date_obj:
+        if tbs_clean:
+            raise SafetyError("search date (--from/--to) and --tbs are mutually exclusive; pass only one.")
+        if "from" in date_obj and "to" in date_obj and date_obj["from"] > date_obj["to"]:
+            raise SafetyError("search date --from must be on or before --to.")
+        fragment["date"] = date_obj
     if categories:
         if isinstance(categories, str):
             categories = [categories]
@@ -741,8 +1073,9 @@ def normalize_search_filters(
                 raise SafetyError(f"search categories must be among: {', '.join(sorted(SEARCH_CATEGORIES))}")
             if name not in selected:
                 selected.append(name)
-        if "gov" in selected and len(selected) > 1:
-            raise SafetyError("search category 'gov' cannot be combined with other categories.")
+        for exclusive in ("gov", "developer"):
+            if exclusive in selected and len(selected) > 1:
+                raise SafetyError(f"search category '{exclusive}' cannot be combined with other categories.")
         if selected:
             fragment["categories"] = selected
     if highlights is not None:
@@ -887,10 +1220,20 @@ class FirecrawlClient:
             else "/v2/team/credit-usage/historical"
         )
         queue_path = "/v2/team/queue-status"
+        token_path = "/v2/team/token-usage"
+        token_hist_path = (
+            "/v2/team/token-usage/historical?byApiKey=true"
+            if by_api_key
+            else "/v2/team/token-usage/historical"
+        )
         if norm_view == "historical":
             endpoints = [hist_path]
         elif norm_view == "queue-status":
             endpoints = [queue_path]
+        elif norm_view == "token-usage":
+            endpoints = [token_path]
+        elif norm_view == "token-usage-historical":
+            endpoints = [token_hist_path]
         else:
             endpoints = [hist_path, queue_path]
         return {
@@ -904,7 +1247,7 @@ class FirecrawlClient:
             "endpoints": endpoints,
             "by_api_key": bool(by_api_key),
             "estimated_credits": 0,
-            "note": "No HTTP request was made. Team usage and queue telemetry endpoints are free and read-only.",
+            "note": "No HTTP request was made. Team usage, token usage, and queue telemetry endpoints are free and read-only.",
         }
 
     def team_credit_usage_historical(self, *, by_api_key: bool = False) -> dict[str, Any]:
@@ -917,6 +1260,17 @@ class FirecrawlClient:
 
     def team_queue_status(self) -> dict[str, Any]:
         return self.request("/v2/team/queue-status", method="GET")
+
+    def team_token_usage(self) -> dict[str, Any]:
+        return self.request("/v2/team/token-usage", method="GET")
+
+    def team_token_usage_historical(self, *, by_api_key: bool = False) -> dict[str, Any]:
+        path = (
+            "/v2/team/token-usage/historical?byApiKey=true"
+            if by_api_key
+            else "/v2/team/token-usage/historical"
+        )
+        return self.request(path, method="GET")
 
     def team_usage(
         self,
@@ -932,6 +1286,10 @@ class FirecrawlClient:
             return self.team_credit_usage_historical(by_api_key=by_api_key)
         if plan["view"] == "queue-status":
             return self.team_queue_status()
+        if plan["view"] == "token-usage":
+            return self.team_token_usage()
+        if plan["view"] == "token-usage-historical":
+            return self.team_token_usage_historical(by_api_key=by_api_key)
         historical = self.team_credit_usage_historical(by_api_key=by_api_key)
         queue = self.team_queue_status()
         return {
@@ -940,21 +1298,91 @@ class FirecrawlClient:
             "queue_status": queue,
         }
 
+    @staticmethod
+    def team_activity_preview(
+        *,
+        endpoint: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        params: list[tuple[str, str]] = []
+        clean_endpoint: str | None = None
+        if endpoint is not None:
+            if not isinstance(endpoint, str):
+                raise SafetyError("activity endpoint must be a string")
+            norm_ep = endpoint.strip().lower()
+            if norm_ep:
+                if norm_ep not in ACTIVITY_ENDPOINTS:
+                    raise SafetyError(
+                        f"activity endpoint must be one of: {', '.join(sorted(ACTIVITY_ENDPOINTS))}"
+                    )
+                clean_endpoint = norm_ep
+                params.append(("endpoint", norm_ep))
+        if limit is not None:
+            if type(limit) is not int or not 1 <= limit <= MAX_ACTIVITY_LIMIT:
+                raise SafetyError(f"activity limit must be an integer between 1 and {MAX_ACTIVITY_LIMIT}")
+            params.append(("limit", str(limit)))
+        clean_cursor: str | None = None
+        if cursor is not None:
+            if not isinstance(cursor, str):
+                raise SafetyError("activity cursor must be a string")
+            cur = cursor.strip()
+            if cur:
+                if len(cur) > 512 or any(ord(ch) <= 32 or ord(ch) == 127 for ch in cur):
+                    raise SafetyError("activity cursor contains invalid characters or exceeds 512 characters")
+                clean_cursor = cur
+                params.append(("cursor", cur))
+        path = f"/v2/team/activity?{urlencode(params)}" if params else "/v2/team/activity"
+        return {
+            "operation": "activity",
+            "dry_run": True,
+            "requires_confirm": False,
+            "charged": False,
+            "method": "GET",
+            "path": path,
+            "endpoint": clean_endpoint,
+            "limit": limit,
+            "cursor": clean_cursor,
+            "estimated_credits": 0,
+            "note": "No HTTP request was made. Team activity (last 24h) is free and read-only.",
+        }
+
+    def team_activity(
+        self,
+        *,
+        endpoint: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        plan = self.team_activity_preview(endpoint=endpoint, limit=limit, cursor=cursor)
+        if dry_run:
+            return plan
+        return self.request(plan["path"], method="GET")
+
     def scrape(
         self,
         url: str,
         *,
-        formats: list[str] | None = None,
+        formats: list[str | dict[str, Any]] | None = None,
         only_main_content: bool = True,
         max_age_ms: int = 86_400_000,
         country: str = "US",
+        links_include_text: bool = False,
+        parse_rules: dict[str, Any] | None = None,
+        parse_rules_file: str | Path | None = None,
+        network_urls: list[str] | None = None,
+        markdown_source_preference: list[str] | None = None,
     ) -> dict[str, Any]:
         target = validate_public_url(url)
-        selected = formats or ["markdown"]
-        allowed = {"markdown", "html", "rawHtml", "links", "images", "summary", "branding"}
-        unknown = [item for item in selected if item not in allowed]
-        if unknown:
-            raise SafetyError(f"Unsupported default-safe scrape formats: {', '.join(unknown)}")
+        selected = normalize_scrape_formats(
+            formats,
+            links_include_text=links_include_text,
+            parse_rules=parse_rules,
+            parse_rules_file=parse_rules_file,
+            network_urls=network_urls,
+            markdown_source_preference=markdown_source_preference,
+        )
         if type(max_age_ms) is not int or not 0 <= max_age_ms <= 604_800_000:
             raise SafetyError("max_age_ms must be between 0 and seven days")
         payload = {
@@ -973,7 +1401,11 @@ class FirecrawlClient:
             method="POST",
             payload=payload,
             log_usage=True,
-            requested_scope={"pages": 1, "formats": selected, "max_age_ms": max_age_ms},
+            requested_scope={
+                "pages": 1,
+                "formats": _format_scope_labels(selected),
+                "max_age_ms": max_age_ms,
+            },
         )
 
     def map_site(
@@ -1018,18 +1450,40 @@ class FirecrawlClient:
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
         tbs: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
         categories: list[str] | None = None,
         highlights: bool | None = None,
+        sources: list[str] | None = None,
     ) -> dict[str, Any]:
         needle = query.strip()
         if not needle:
             raise SafetyError("search query is required")
         if type(limit) is not int or not 1 <= limit <= 20:
             raise SafetyError("house search limit must be between 1 and 20")
+        selected_sources: list[str] = ["web"]
+        if sources is not None:
+            raw_sources = [sources] if isinstance(sources, str) else list(sources)
+            cleaned_sources: list[str] = []
+            for entry in raw_sources:
+                if not isinstance(entry, str):
+                    raise SafetyError("search sources entries must be strings")
+                src = entry.strip().lower()
+                if not src:
+                    continue
+                if src not in SEARCH_SOURCES:
+                    raise SafetyError(
+                        f"search sources must be among: {', '.join(sorted(SEARCH_SOURCES))}"
+                    )
+                if src not in cleaned_sources:
+                    cleaned_sources.append(src)
+            if not cleaned_sources:
+                raise SafetyError("search sources must include at least one valid source")
+            selected_sources = cleaned_sources
         payload: dict[str, Any] = {
             "query": needle,
             "limit": limit,
-            "sources": ["web"],
+            "sources": selected_sources,
             "country": country.upper(),
         }
         if location:
@@ -1040,11 +1494,15 @@ class FirecrawlClient:
             include_domains=include_domains,
             exclude_domains=exclude_domains,
             tbs=tbs,
+            date_from=date_from,
+            date_to=date_to,
             categories=categories,
             highlights=highlights,
         )
         payload.update(filters)
         scope: dict[str, Any] = {"limit": limit, "scrape_results": scrape_results}
+        if selected_sources != ["web"]:
+            scope["sources"] = selected_sources
         if filters:
             scope["filters"] = {
                 key: (len(value) if key in {"includeDomains", "excludeDomains"} else value)
@@ -2864,6 +3322,204 @@ class FirecrawlClient:
             payload=plan["payload"],
             log_usage=False,
             requested_scope={"search_id": plan["search_id"], "rating": plan["payload"]["rating"]},
+        )
+
+    @staticmethod
+    def endpoint_feedback_preview(
+        endpoint: str,
+        job_id: str,
+        *,
+        rating: str,
+        issues: list[str] | None = None,
+        tags: list[str] | None = None,
+        note: str | None = None,
+        objective: str | None = None,
+        url: str | None = None,
+        page_numbers: list[int] | None = None,
+        valuable_sources: list[dict[str, str]] | None = None,
+        missing_content: list[dict[str, str]] | None = None,
+        query_suggestions: str | None = None,
+        external_request_id: str | None = None,
+    ) -> dict[str, Any]:
+        norm_ep = (endpoint or "").strip().lower()
+        if norm_ep not in FEEDBACK_ENDPOINTS:
+            raise SafetyError(f"feedback endpoint must be one of: {', '.join(sorted(FEEDBACK_ENDPOINTS))}")
+        jid = (job_id or "").strip()
+        if norm_ep == "jobs":
+            if not FEEDBACK_JOB_HANDLE_PATTERN.fullmatch(jid):
+                raise SafetyError("jobs feedback job_id must match job_<16-32 lowercase hex chars>")
+        else:
+            jid = _validate_resource_id(jid, "job id")
+        norm_rating = (rating or "").strip().lower()
+        if norm_rating not in SEARCH_FEEDBACK_RATINGS:
+            raise SafetyError("rating must be one of: good, bad, partial")
+        body: dict[str, Any] = {
+            "endpoint": norm_ep,
+            "jobId": jid,
+            "rating": norm_rating,
+            "origin": "cli",
+            "integration": "cli",
+        }
+        has_signal = False
+
+        def _validate_tokens(values: list[str] | None, label: str) -> list[str]:
+            if not values:
+                return []
+            if len(values) > 20:
+                raise SafetyError(f"feedback {label} accepts at most 20 entries")
+            out: list[str] = []
+            for raw in values:
+                tok = str(raw).strip().lower()
+                if not tok:
+                    continue
+                if not FEEDBACK_TAG_PATTERN.fullmatch(tok):
+                    raise SafetyError(f"feedback {label} entry is invalid: {raw!r}")
+                if tok not in out:
+                    out.append(tok)
+            return out
+
+        clean_issues = _validate_tokens(issues, "issues")
+        if clean_issues:
+            body["issues"] = clean_issues
+            has_signal = True
+        clean_tags = _validate_tokens(tags, "tags")
+        if clean_tags:
+            body["tags"] = clean_tags
+        if note is not None and str(note).strip():
+            note_clean = str(note).strip()
+            if len(note_clean) > 4000:
+                raise SafetyError("feedback note exceeds 4000 characters")
+            body["note"] = note_clean
+            has_signal = True
+        if objective is not None and str(objective).strip():
+            obj_clean = str(objective).strip()
+            if len(obj_clean) > 2000:
+                raise SafetyError("feedback objective exceeds 2000 characters")
+            body["objective"] = obj_clean
+        if external_request_id is not None and str(external_request_id).strip():
+            ext_clean = str(external_request_id).strip()
+            if len(ext_clean) > 128 or any(ord(ch) <= 32 or ord(ch) == 127 for ch in ext_clean):
+                raise SafetyError("feedback external_request_id is invalid or exceeds 128 characters")
+            body["externalRequestId"] = ext_clean
+        if url is not None and str(url).strip():
+            body["url"] = validate_public_url(str(url).strip(), resolve_dns=False)
+            has_signal = True
+        if page_numbers:
+            if len(page_numbers) > 100:
+                raise SafetyError("feedback page_numbers accepts at most 100 integers")
+            cleaned_pages: list[int] = []
+            for num in page_numbers:
+                if type(num) is not int or num < 1:
+                    raise SafetyError("feedback page_numbers entries must be positive integers")
+                if num not in cleaned_pages:
+                    cleaned_pages.append(num)
+            if cleaned_pages:
+                body["pageNumbers"] = cleaned_pages
+                has_signal = True
+        if valuable_sources:
+            cleaned_sources: list[dict[str, str]] = []
+            for entry in valuable_sources:
+                src_url = validate_public_url(str(entry.get("url", "")), resolve_dns=False)
+                item: dict[str, str] = {"url": src_url}
+                if entry.get("reason"):
+                    item["reason"] = str(entry["reason"]).strip()
+                cleaned_sources.append(item)
+            if cleaned_sources:
+                body["valuableSources"] = cleaned_sources
+                has_signal = True
+        if missing_content:
+            cleaned_missing: list[dict[str, str]] = []
+            for entry in missing_content[:50]:
+                topic = str(entry.get("topic", "")).strip()
+                if not topic:
+                    continue
+                if len(topic) > 200:
+                    raise SafetyError("feedback missing_content topic exceeds 200 characters")
+                item = {"topic": topic}
+                if entry.get("description"):
+                    desc = str(entry["description"]).strip()
+                    if len(desc) > 2000:
+                        raise SafetyError("feedback missing_content description exceeds 2000 characters")
+                    item["description"] = desc
+                cleaned_missing.append(item)
+            if cleaned_missing:
+                body["missingContent"] = cleaned_missing
+                has_signal = True
+        if query_suggestions and query_suggestions.strip():
+            body["querySuggestions"] = query_suggestions.strip()
+            has_signal = True
+        if norm_ep != "jobs" and not has_signal:
+            raise SafetyError(
+                f"feedback for '{norm_ep}' requires at least one substantive signal "
+                "(--issues, --note, --url, --page-numbers, --valuable-sources, --missing-content, or --query-suggestions)."
+            )
+        return {
+            "operation": "feedback",
+            "dry_run": True,
+            "requires_confirm": False,
+            "charged": False,
+            "method": "POST",
+            "path": "/v2/feedback",
+            "endpoint": norm_ep,
+            "job_id": jid,
+            "payload": body,
+            "estimated_credits": 0,
+            "note": "No HTTP request was made. Endpoint feedback via POST /v2/feedback is free.",
+        }
+
+    def endpoint_feedback(
+        self,
+        endpoint: str,
+        job_id: str,
+        *,
+        rating: str,
+        issues: list[str] | None = None,
+        tags: list[str] | None = None,
+        note: str | None = None,
+        objective: str | None = None,
+        url: str | None = None,
+        page_numbers: list[int] | None = None,
+        valuable_sources: list[dict[str, str]] | None = None,
+        missing_content: list[dict[str, str]] | None = None,
+        query_suggestions: str | None = None,
+        external_request_id: str | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        plan = self.endpoint_feedback_preview(
+            endpoint,
+            job_id,
+            rating=rating,
+            issues=issues,
+            tags=tags,
+            note=note,
+            objective=objective,
+            url=url,
+            page_numbers=page_numbers,
+            valuable_sources=valuable_sources,
+            missing_content=missing_content,
+            query_suggestions=query_suggestions,
+            external_request_id=external_request_id,
+        )
+        if dry_run:
+            return plan
+        if is_feedback_disabled_locally():
+            return {
+                "success": True,
+                "disabled": True,
+                "disabledSource": "env",
+                "creditsRefunded": 0,
+                "warning": "Feedback disabled by local environment opt-out; no data was sent.",
+            }
+        return self.request(
+            plan["path"],
+            method="POST",
+            payload=plan["payload"],
+            log_usage=False,
+            requested_scope={
+                "endpoint": plan["endpoint"],
+                "job_id": plan["job_id"],
+                "rating": plan["payload"]["rating"],
+            },
         )
 
 

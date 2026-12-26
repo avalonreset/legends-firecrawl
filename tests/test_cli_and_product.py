@@ -31,13 +31,13 @@ def test_version_and_routes_work_without_auth():
     v_payload = json.loads(version.stdout)
     assert v_payload["kit_version"] == (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     assert v_payload["vendor_cli_min"] == "1.23.3"
-    assert v_payload["vendor_cli_recommended"] == "1.30.0"
+    assert v_payload["vendor_cli_recommended"] == "1.32.0"
     routes = run_cli("routes")
     assert routes.returncode == 0
     r_payload = json.loads(routes.stdout)
     assert r_payload["vendor_cli"] == "firecrawl-cli>=1.23.3"
     assert r_payload["vendor_cli_min"] == "1.23.3"
-    assert r_payload["vendor_cli_recommended"] == "1.30.0"
+    assert r_payload["vendor_cli_recommended"] == "1.32.0"
 
 
 def test_crawl_preview_works_without_auth():

@@ -162,6 +162,7 @@ def test_routes_and_estimates_are_intent_first():
     assert {item["name"] for item in routes} == {
         "credits",
         "team-usage",
+        "activity",
         "scrape",
         "batch-scrape",
         "map",
@@ -182,6 +183,7 @@ def test_routes_and_estimates_are_intent_first():
         "interact",
         "monitor",
         "search-feedback",
+        "feedback",
     }
     estimate = client.estimate("crawl", limit=40)
     assert estimate["page_or_result_ceiling"] == 40

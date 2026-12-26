@@ -1,9 +1,9 @@
 {
   "schema": "legends-firecrawl-routes/v1",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "vendor_cli": "firecrawl-cli>=1.23.3",
   "vendor_cli_min": "1.23.3",
-  "vendor_cli_recommended": "1.30.0",
+  "vendor_cli_recommended": "1.32.0",
   "routes": [
     {
       "name": "credits",
@@ -31,12 +31,46 @@
         "views": [
           "all",
           "historical",
-          "queue-status"
+          "queue-status",
+          "token-usage",
+          "token-usage-historical"
         ],
         "endpoints": [
           "GET /v2/team/credit-usage/historical",
-          "GET /v2/team/queue-status"
+          "GET /v2/team/queue-status",
+          "GET /v2/team/token-usage",
+          "GET /v2/team/token-usage/historical"
         ]
+      }
+    },
+    {
+      "name": "activity",
+      "aliases": [
+        "logs",
+        "team-activity"
+      ],
+      "method": "GET",
+      "path": "/v2/team/activity",
+      "charged": false,
+      "risk": "read-only",
+      "default_scope": {
+        "limit": 50,
+        "max_limit": 100,
+        "endpoints": [
+          "alexandria",
+          "scrape",
+          "crawl",
+          "batch_scrape",
+          "search",
+          "extract",
+          "llmstxt",
+          "deep_research",
+          "map",
+          "agent",
+          "browser",
+          "interact"
+        ],
+        "estimated_credits": 0
       }
     },
     {
@@ -52,7 +86,24 @@
         "pages": 1,
         "formats": [
           "markdown"
-        ]
+        ],
+        "allowed_formats": [
+          "markdown",
+          "html",
+          "rawHtml",
+          "links",
+          "images",
+          "summary",
+          "branding",
+          "emails",
+          "phoneNumbers"
+        ],
+        "typed_formats": {
+          "links": "--links-include-text ({type: 'links', includeText: true})",
+          "parse": "--parse-rules / --parse-rules-file ({type: 'parse', rules: {...}}, max 5 levels, 100 fields, no LLM credits)",
+          "network": "--network-urls ({type: 'network', urls: [...]}, 1-10 URL glob patterns)",
+          "markdown": "--markdown-source-preference (html-conversion, markdown-direct; markdown-direct alone returns HTTP 422 SCRAPE_MARKDOWN_NOT_AVAILABLE if site does not publish text/markdown)"
+        }
       }
     },
     {
@@ -129,6 +180,7 @@
         "tbs": {
           "param": "tbs",
           "cli": "--tbs",
+          "exclusive_with": "date",
           "examples": [
             "qdr:h",
             "qdr:d",
@@ -137,6 +189,26 @@
             "qdr:y",
             "cdr:1,cd_min:MM/DD/YYYY,cd_max:MM/DD/YYYY"
           ]
+        },
+        "date": {
+          "param": "date",
+          "cli": "--from YYYY-MM-DD / --to YYYY-MM-DD",
+          "exclusive_with": "tbs",
+          "note": "Structured ISO date range ({from, to}); from must be on or before to."
+        },
+        "sources": {
+          "param": "sources",
+          "cli": "--sources",
+          "allowed": [
+            "web",
+            "news",
+            "images",
+            "papers"
+          ],
+          "default": [
+            "web"
+          ],
+          "note": "papers queries the Research Index for free and is not counted in creditsUsed."
         },
         "categories": {
           "param": "categories",
@@ -147,10 +219,14 @@
             "developer",
             "gov"
           ],
+          "exclusive": [
+            "developer",
+            "gov"
+          ],
           "rewritten": {
             "github": "developer"
           },
-          "note": "Upstream rejects github with HTTP 400; gov cannot be combined with other categories."
+          "note": "Upstream rejects github with HTTP 400; neither developer nor gov can be combined with other categories."
         },
         "highlights": {
           "param": "highlights",
@@ -419,6 +495,31 @@
         ],
         "estimated_credits": 0,
         "refund_credits": 1
+      }
+    },
+    {
+      "name": "feedback",
+      "aliases": [
+        "endpoint-feedback"
+      ],
+      "method": "POST",
+      "path": "/v2/feedback",
+      "charged": false,
+      "risk": "feedback-free",
+      "default_scope": {
+        "endpoints": [
+          "search",
+          "scrape",
+          "parse",
+          "map",
+          "jobs"
+        ],
+        "ratings": [
+          "good",
+          "bad",
+          "partial"
+        ],
+        "estimated_credits": 0
       }
     }
   ],

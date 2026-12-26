@@ -110,7 +110,7 @@ def render_slot_2() -> None:
     pillars = [
         (
             "01",
-            "22-route Firecrawl v2 CLI",
+            "24-route Firecrawl v2 CLI",
             [
                 "Scrape, map, crawl, parse PDFs/DOCX,",
                 "search 43M papers &amp; dev docs, or run",
@@ -274,7 +274,7 @@ def render_slot_4() -> None:
     body += f'  <rect x="{rx0}" y="52" width="{box_w}" height="{box_h}" rx="3" fill="#0c0507" {RED_HAIR}/>\n'
     rgx, rgy = rx0 + 16, 68
     body += f'  <rect x="{rgx}" y="{rgy}" width="52" height="60" rx="3" fill="#000000" stroke="#ff0000" stroke-opacity="0.55" stroke-width="1"/>\n'
-    body += t.run(rgx + 26, rgy + 24, ti, "22+114", "#ffffff", "700", "middle")
+    body += t.run(rgx + 26, rgy + 24, ti, "24+114", "#ffffff", "700", "middle")
     body += t.run(rgx + 26, rgy + 41, lb, "ROUTES", "#ff0000", "700", "middle")
     body += f'  <rect x="{rgx + 8}" y="{rgy + 48}" width="36" height="4" rx="2" fill="#ffffff"/>\n'
 
