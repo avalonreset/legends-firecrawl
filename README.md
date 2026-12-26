@@ -7,7 +7,7 @@
 [![routes](https://img.shields.io/badge/routes-24%20firecrawl%20v2%20%2B%20114%20alexandria-000000?style=flat-square&labelColor=000000&color=ff0000)](python/legends_firecrawl/routes.json)
 [![license](https://img.shields.io/github/license/avalonreset/legends-firecrawl?label=license&style=flat-square&labelColor=000000&color=666666)](LICENSE)
 
-[![CTO Legends Module](https://img.shields.io/badge/cto--legends-module%20spec%20%26%20handoff-ff0000?style=flat-square&labelColor=000000)](https://cto-legends.com/modules/legends-firecrawl) **Live module spec & agent handoff:** [cto-legends.com/modules/legends-firecrawl](https://cto-legends.com/modules/legends-firecrawl) | **Free AI readiness grader:** [cto-legends.com/grade](https://cto-legends.com/grade)
+[![cto-legends module](https://img.shields.io/badge/cto--legends-module%20spec%20%26%20handoff-ff0000?style=flat-square&labelColor=000000)](https://cto-legends.com/modules/legends-firecrawl) **Live module spec & agent handoff:** [cto-legends.com/modules/legends-firecrawl](https://cto-legends.com/modules/legends-firecrawl) | **Free AI readiness grader:** [cto-legends.com/grade](https://cto-legends.com/grade)
 
 **Firecrawl v2 and Alexandria CLI engine (`lfc` and `lax`) for coding agents: scrape, map, crawl, parse local PDFs and Office docs, search 43M research papers and 114 Alexandria data providers, enforce fail-closed SERP verification with `/goto` platform resolution, and bank every response on disk with SHA-256 provenance.**
 
@@ -105,7 +105,7 @@ Want competitor page teardowns and market dossiers without running your own craw
 
 This module stays 100% local, free, and MIT open source on your own accounts. That does not change.
 
-If you want pay-per-run audits without vendor accounts or subscriptions, [Legends Gambit](https://cto-legends.com/gambit) (**Legends Gambit: SEO MCP Server & Market Intelligence (by CTO Legends)**, open beta) is one optional MCP intelligence plug-in beside it:
+If you want pay-per-run audits without vendor accounts or subscriptions, [Legends Gambit](https://cto-legends.com/gambit) (**Legends Gambit: SEO MCP Server & Market Intelligence (by cto-legends)**, open beta) is one optional MCP intelligence plug-in beside it:
 
 - One Streamable HTTP endpoint (`https://gambit.cto-legends.com/mcp`) and one Bearer API key. Works in Claude Code, Cursor, Antigravity, Claude Desktop, and OpenCode (open read-only `initialize` and `tools/list` discovery)
 - Non-expiring prepaid wallet ($10 starter top-up), zero vendor accounts, zero subscriptions
@@ -215,7 +215,7 @@ MIT License. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOT
 
 Paste the [agent handoff block](#top) at the top of this page into your coding agent, let it wire the `cto-legends` router skill, and speak your task in plain English.
 
-Running a company and not a terminal? Founders and operators who want this way of working applied directly to their own business stack have one route: message Avalon Reset at [cto-legends.com/dm](https://cto-legends.com/dm) or start with a 48-hour diagnostic at [cto-legends.com/home#home-offer](https://cto-legends.com/home#home-offer). The desk is async, so the conversation starts the moment you write and nobody forces you onto a sales call.
+Running a company and not a terminal? Founders and operators who want this way of working applied directly to their own business stack have one route: message Avalon Reset at [cto-legends.com/dm](https://cto-legends.com/dm). The desk is async, so the conversation starts the moment you write and nobody forces you onto a sales call.
 
 <p align="center"><a href="https://cto-legends.com/dm"><img src="assets/cards/r1/slot-7-message-avalon-reset.svg" width="100%" alt="Want this way of working applied to your own stack? Message Avalon Reset at cto-legends.com/dm"></a></p>
 
@@ -223,5 +223,5 @@ Running a company and not a terminal? Founders and operators who want this way o
 
 **Specification & benchmarks on cto-legends.com:**
 - **Module specification & architecture matrix:** [cto-legends.com/modules/legends-firecrawl](https://cto-legends.com/modules/legends-firecrawl)
-- **Related engineering dispatches:** [The 60-Minute AI Visibility Audit and Fix Scorecard](https://cto-legends.com/blog?post=ai-visibility-audit) · [How to Choose MCP vs CLI Tools Without Context Bloat](https://cto-legends.com/blog?post=mcp-vs-cli) · [AI Agent Governance: Markdown Knowledge Base & Vault Architecture](https://cto-legends.com/blog?post=ai-agent-governance)
-- **Ecosystem hub:** [cto-legends.com/home](https://cto-legends.com/home)
+- **Related engineering dispatches:** [The 60-Minute AI Visibility Audit and Fix Scorecard](https://cto-legends.com/blog/ai-visibility-audit) · [How to Choose MCP vs CLI Tools Without Context Bloat](https://cto-legends.com/blog/mcp-vs-cli) · [AI Agent Governance: Markdown Knowledge Base & Vault Architecture](https://cto-legends.com/blog/ai-agent-governance)
+- **Ecosystem hub:** [cto-legends.com](https://cto-legends.com/)
