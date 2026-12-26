@@ -338,8 +338,10 @@ def _parse_inline_schema(raw: str | None) -> dict[str, Any] | None:
 
 
 def _parse_inline_parse_rules(raw: str | None) -> dict[str, Any] | None:
-    if not raw:
+    if raw is None:
         return None
+    if not raw.strip():
+        raise SafetyError("Invalid JSON in --parse-rules option")
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError:
@@ -350,7 +352,7 @@ def _parse_inline_parse_rules(raw: str | None) -> dict[str, Any] | None:
 
 
 def _parse_page_numbers(raw: str | None) -> list[int] | None:
-    if not raw:
+    if raw is None:
         return None
     numbers: list[int] = []
     for token in split_csv(raw):
@@ -361,7 +363,9 @@ def _parse_page_numbers(raw: str | None) -> list[int] | None:
         if value < 1:
             raise SafetyError("--page-numbers entries must be positive integers")
         numbers.append(value)
-    return numbers or None
+    if not numbers:
+        raise SafetyError("--page-numbers requires at least one positive integer")
+    return numbers
 
 
 def _monitor_kwargs(args: argparse.Namespace) -> dict[str, Any]:

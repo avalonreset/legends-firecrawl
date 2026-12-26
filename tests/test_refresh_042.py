@@ -493,3 +493,82 @@ def test_042_routes_and_estimates():
     assert client.estimate("feedback")["estimated_credits"] == 0
     assert client.route_for("logs")["name"] == "activity"
     assert client.route_for("endpoint-feedback")["name"] == "feedback"
+
+
+@pytest.mark.parametrize(
+    "bad_pattern",
+    [
+        "http://127.0.0.*/*",
+        "http://169.254.*/*",
+        "http://192.168.*/*",
+        "http://localhost*/*",
+        "*://*/*",
+        "http://2130706433/*",
+        "http://0x7f000001/*",
+        "http://0177.0.0.1/*",
+        "http://127.1/*",
+        "http://localhost\uff0e/*",
+        "https:///secret",
+        "http://redis:6379/*",
+        "http://[fe80::1%25eth0]/*",
+        "http://[2001:db8::*]/api/*",
+        "https://example.com:99999/*",
+    ],
+)
+def test_scrape_network_urls_refuses_wildcard_and_obfuscated_local_hosts(bad_pattern):
+    with pytest.raises(client.SafetyError):
+        client.normalize_scrape_formats(network_urls=[bad_pattern])
+
+
+def test_scrape_network_urls_allows_public_wildcards_and_public_ipv4():
+    res = client.normalize_scrape_formats(
+        network_urls=["https://*.example.com/v1/*", "https://93.184.216.34/api/*"]
+    )
+    assert res == [
+        "markdown",
+        {"type": "network", "urls": ["https://*.example.com/v1/*", "https://93.184.216.34/api/*"]},
+    ]
+
+
+def test_scrape_formats_rejects_duplicate_typed_objects():
+    with pytest.raises(client.SafetyError, match="Duplicate scrape format"):
+        client.normalize_scrape_formats(["markdown", {"type": "markdown", "includeLinks": True}])
+    with pytest.raises(client.SafetyError, match="Duplicate scrape format"):
+        client.normalize_scrape_formats(["links", {"type": "links", "includeText": True}])
+    with pytest.raises(client.SafetyError, match="Duplicate scrape format"):
+        client.normalize_scrape_formats(
+            [{"type": "parse", "rules": {"a": "h1"}}, {"type": "parse", "rules": {"b": "h2"}}]
+        )
+
+
+def test_empty_cli_and_date_options_fail_closed(monkeypatch, tmp_path):
+    with pytest.raises(client.SafetyError):
+        cli._parse_inline_parse_rules("")
+    with pytest.raises(client.SafetyError):
+        cli._parse_page_numbers("")
+    with pytest.raises(client.SafetyError):
+        cli._parse_page_numbers(" , ")
+    with pytest.raises(client.SafetyError):
+        client.normalize_search_filters(date_from="")
+    with pytest.raises(client.SafetyError):
+        client.normalize_search_filters(date_to="   ")
+
+
+def test_endpoint_feedback_validates_types_and_bounds(monkeypatch, tmp_path):
+    instance = runtime(tmp_path, monkeypatch)
+    with pytest.raises(client.SafetyError, match="objects"):
+        instance.endpoint_feedback_preview("search", "s-1", rating="good", valuable_sources=["https://example.com"])  # type: ignore[list-item]
+    with pytest.raises(client.SafetyError, match="objects"):
+        instance.endpoint_feedback_preview("search", "s-1", rating="good", missing_content=["topic"])  # type: ignore[list-item]
+    with pytest.raises(client.SafetyError, match="50"):
+        instance.endpoint_feedback_preview(
+            "search",
+            "s-1",
+            rating="good",
+            valuable_sources=[{"url": f"https://example.com/{i}"} for i in range(51)],
+        )
+    with pytest.raises(client.SafetyError, match="2000"):
+        instance.endpoint_feedback_preview(
+            "search", "s-1", rating="good", query_suggestions="x" * 2001
+        )
+

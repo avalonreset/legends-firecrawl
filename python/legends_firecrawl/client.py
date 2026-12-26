@@ -760,6 +760,13 @@ def _validate_parse_rules(rules: Any, *, depth: int = 1, counter: list[int] | No
     return cleaned
 
 
+_RESERVED_LOCAL_TLDS = frozenset(
+    {"local", "localhost", "internal", "arpa", "localdomain", "lan", "home", "corp", "intranet"}
+)
+_NETWORK_TLD_RE = re.compile(r"^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$")
+_NETWORK_LABEL_RE = re.compile(r"^[a-z0-9*](?:[a-z0-9-*]{0,61}[a-z0-9*])?$")
+
+
 def _validate_network_url_patterns(urls: Any) -> list[str]:
     """Validate 1..10 network capture URL glob patterns."""
     if not isinstance(urls, list) or not urls:
@@ -778,27 +785,66 @@ def _validate_network_url_patterns(urls: Any) -> list[str]:
         if not pat.startswith(NETWORK_URL_PREFIXES):
             raise SafetyError("network URL patterns must start with http://, https://, or *://")
         after_scheme = pat.split("://", 1)[1]
-        authority = re.split(r"[/?#]", after_scheme, maxsplit=1)[0]
+        authority = _UNICODE_DOTS_RE.sub(".", re.split(r"[/?#]", after_scheme, maxsplit=1)[0]).strip()
+        if not authority:
+            raise SafetyError("network URL pattern must include a non-empty host")
         if "@" in authority or "\\" in authority:
             raise SafetyError("network URL pattern authority must not contain credentials or backslashes")
-        host_part = authority.lower().strip()
-        if host_part.startswith("["):
-            host_part = host_part[1:].split("]", 1)[0]
-        elif ":" in host_part:
-            host_part = host_part.rsplit(":", 1)[0]
-        host_part = host_part.rstrip(".")
-        if (
-            host_part in {"localhost", "localhost.localdomain"}
-            or host_part.endswith((".local", ".localhost", ".internal", ".home.arpa"))
-        ):
-            raise SafetyError("network URL patterns cannot target local or internal hosts")
-        if "*" not in host_part and host_part:
+        if authority.startswith("["):
+            close_idx = authority.find("]")
+            if close_idx <= 1:
+                raise SafetyError("network URL pattern has a malformed IPv6 literal")
+            ipv6_str = authority[1:close_idx]
+            tail = authority[close_idx + 1 :]
+            if "*" in ipv6_str:
+                raise SafetyError("network URL pattern IPv6 literals cannot contain wildcards")
+            if tail:
+                if not tail.startswith(":"):
+                    raise SafetyError("network URL pattern has a malformed IPv6 port")
+                port_str = tail[1:]
+                if not re.fullmatch(r"[1-9]\d{0,4}", port_str) or int(port_str) > 65535:
+                    raise SafetyError("network URL pattern port must be between 1 and 65535")
             try:
-                addr = ipaddress.ip_address(host_part)
+                addr = ipaddress.IPv6Address(ipv6_str)
             except ValueError:
-                addr = None
-            if addr is not None and not _is_public_ip(addr):
+                raise SafetyError("network URL pattern has an invalid IPv6 address") from None
+            if getattr(addr, "scope_id", None) is not None or not _is_public_ip(addr):
                 raise SafetyError("network URL patterns cannot target private, loopback, or link-local IP addresses")
+        else:
+            host_part = authority.lower()
+            if ":" in host_part:
+                host_part, port_str = host_part.rsplit(":", 1)
+                if ":" in host_part:
+                    raise SafetyError("network URL pattern has an unbracketed IPv6 or malformed port")
+                if not re.fullmatch(r"[1-9]\d{0,4}", port_str) or int(port_str) > 65535:
+                    raise SafetyError("network URL pattern port must be between 1 and 65535")
+            if host_part.endswith(".."):
+                raise SafetyError("network URL pattern host contains empty labels")
+            host_part = host_part.rstrip(".")
+            if not host_part:
+                raise SafetyError("network URL pattern must include a non-empty host")
+            if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", host_part):
+                octets = host_part.split(".")
+                if any(len(o) > 1 and o.startswith("0") for o in octets):
+                    raise SafetyError("network URL pattern IPv4 octets must not have leading zeros")
+                try:
+                    addr4 = ipaddress.IPv4Address(host_part)
+                except ValueError:
+                    raise SafetyError("network URL pattern has an invalid IPv4 address") from None
+                if not _is_public_ip(addr4):
+                    raise SafetyError("network URL patterns cannot target private, loopback, or link-local IP addresses")
+            else:
+                labels = host_part.split(".")
+                if len(labels) < 2 or not all(labels):
+                    raise SafetyError("network URL pattern host must be a valid public domain or public IP")
+                tld = labels[-1]
+                if not _NETWORK_TLD_RE.fullmatch(tld):
+                    raise SafetyError("network URL pattern host must end with a valid public TLD")
+                if tld in _RESERVED_LOCAL_TLDS or host_part in {"localhost", "localhost.localdomain"}:
+                    raise SafetyError("network URL patterns cannot target local or internal hosts")
+                for lbl in labels[:-1]:
+                    if not _NETWORK_LABEL_RE.fullmatch(lbl):
+                        raise SafetyError("network URL pattern host contains invalid characters")
         cleaned.append(pat)
     return cleaned
 
@@ -850,6 +896,8 @@ def normalize_scrape_formats(
             if not isinstance(fmt_type, str) or not fmt_type.strip():
                 raise SafetyError("Typed scrape format object requires a string 'type' field.")
             fmt_type = fmt_type.strip()
+            if fmt_type in seen_types:
+                raise SafetyError(f"Duplicate scrape format '{fmt_type}'; specify each format type at most once.")
             if fmt_type == "markdown":
                 unknown_keys = set(item) - {"type", "includeLinks", "includeImages", "sourcePreference"}
                 if unknown_keys:
@@ -1040,9 +1088,9 @@ def normalize_search_filters(
                 raise SafetyError("tbs must be a time filter such as qdr:h, qdr:d, qdr:w, qdr:m, qdr:y or cdr:1,cd_min:MM/DD/YYYY,cd_max:MM/DD/YYYY")
             fragment["tbs"] = tbs_clean
     date_obj: dict[str, str] = {}
-    if date_from is not None and (not isinstance(date_from, str) or date_from.strip()):
+    if date_from is not None:
         date_obj["from"] = _validate_iso_date(date_from, "date_from (--from)")
-    if date_to is not None and (not isinstance(date_to, str) or date_to.strip()):
+    if date_to is not None:
         date_obj["to"] = _validate_iso_date(date_to, "date_to (--to)")
     if date_obj:
         if tbs_clean:
@@ -3416,20 +3464,35 @@ class FirecrawlClient:
             if cleaned_pages:
                 body["pageNumbers"] = cleaned_pages
                 has_signal = True
-        if valuable_sources:
+        if valuable_sources is not None:
+            if not isinstance(valuable_sources, list):
+                raise SafetyError("feedback valuable_sources must be a list of objects")
+            if len(valuable_sources) > 50:
+                raise SafetyError("feedback valuable_sources accepts at most 50 entries")
             cleaned_sources: list[dict[str, str]] = []
             for entry in valuable_sources:
+                if not isinstance(entry, dict):
+                    raise SafetyError("feedback valuable_sources entries must be objects")
                 src_url = validate_public_url(str(entry.get("url", "")), resolve_dns=False)
                 item: dict[str, str] = {"url": src_url}
                 if entry.get("reason"):
-                    item["reason"] = str(entry["reason"]).strip()
+                    reason = str(entry["reason"]).strip()
+                    if len(reason) > 2000:
+                        raise SafetyError("feedback valuable_sources reason exceeds 2000 characters")
+                    item["reason"] = reason
                 cleaned_sources.append(item)
             if cleaned_sources:
                 body["valuableSources"] = cleaned_sources
                 has_signal = True
-        if missing_content:
+        if missing_content is not None:
+            if not isinstance(missing_content, list):
+                raise SafetyError("feedback missing_content must be a list of objects")
+            if len(missing_content) > 50:
+                raise SafetyError("feedback missing_content accepts at most 50 entries")
             cleaned_missing: list[dict[str, str]] = []
-            for entry in missing_content[:50]:
+            for entry in missing_content:
+                if not isinstance(entry, dict):
+                    raise SafetyError("feedback missing_content entries must be objects")
                 topic = str(entry.get("topic", "")).strip()
                 if not topic:
                     continue
@@ -3445,8 +3508,11 @@ class FirecrawlClient:
             if cleaned_missing:
                 body["missingContent"] = cleaned_missing
                 has_signal = True
-        if query_suggestions and query_suggestions.strip():
-            body["querySuggestions"] = query_suggestions.strip()
+        if query_suggestions is not None and str(query_suggestions).strip():
+            qs_clean = str(query_suggestions).strip()
+            if len(qs_clean) > 2000:
+                raise SafetyError("feedback query_suggestions exceeds 2000 characters")
+            body["querySuggestions"] = qs_clean
             has_signal = True
         if norm_ep != "jobs" and not has_signal:
             raise SafetyError(
